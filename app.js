@@ -380,7 +380,9 @@
       if (sub) crumbs.push(`<span class="crumb cur">${esc(sub.name)}</span>`);
       if (cat && !sub) { crumbs[crumbs.length - 1] = `<span class="crumb cur">${esc(cat.name)}</span>`; }
     }
+    const quick = sub && sub.line && !searching ? `<div class="tiles-note share-row"><button type="button" class="btn small" data-quick="${sub.id}">+ Nuevo en «${esc(sub.name)}» (solo nombre y color)</button></div>` : '';
     bar.innerHTML = crumbs.length && !searching ? `<nav class="crumbs" aria-label="Ubicación">${crumbs.join('<span class="sep">›</span>')}</nav>` : (crumbs.length ? `<nav class="crumbs"><button type="button" class="crumb" data-nav="root">Inicio</button><span class="sep">›</span><span class="crumb cur">Resultados de la búsqueda</span></nav>` : '');
+    bar.innerHTML += quick;
     let html = '';
     let showList = true;
     if (!searching && state.products.length) {
@@ -721,6 +723,21 @@
       form.querySelector('[data-f=newsub]').disabled = !catSel.value;
     };
     fillCats(p ? p.categoryId : (preset && preset.categoryId) || '', p ? p.subcategoryId : (preset && preset.subcategoryId) || '');
+    /* Subcategoría «de la misma línea»: al crear, se copian marca, presentación, capacidad y unidad si están vacías. */
+    const lineHint = document.createElement('div');
+    lineHint.className = 'notice info'; lineHint.hidden = true;
+    subSel.closest('.inline').insertAdjacentElement('afterend', lineHint);
+    const applyLine = () => {
+      lineHint.hidden = true;
+      if (!creating) return;
+      const sb = subSel.value ? state.catById.get(subSel.value) : null;
+      if (!sb || !sb.line) return;
+      const map = { brand: sb.line.brand, presentation: sb.line.presentation, capacity: sb.line.capacity, unit: sb.line.unit };
+      for (const [k, v] of Object.entries(map)) { const el = form.elements[k]; if (el && !el.value.trim() && v) el.value = v; }
+      lineHint.textContent = `«${sb.name}» es de la misma línea: ya se copiaron marca, presentación, capacidad y unidad. Solo escribe el nombre y el color. El precio se toma del precio general de la subcategoría.`;
+      lineHint.hidden = false;
+    };
+    applyLine();
 
     const setPreview = (src) => {
       preview = src;
@@ -748,7 +765,8 @@
 
     form.addEventListener('input', () => { dirty = true; });
     form.addEventListener('submit', (e) => e.preventDefault());
-    catSel.addEventListener('change', () => { dirty = true; fillCats(catSel.value, ''); });
+    catSel.addEventListener('change', () => { dirty = true; fillCats(catSel.value, ''); applyLine(); });
+    subSel.addEventListener('change', () => { dirty = true; applyLine(); });
 
     const createCat = async (parent) => {
       let made = null;
@@ -1203,7 +1221,11 @@
       if (sh) { Lists.openGenerator(sh.dataset.share === 'all' ? { scopeType: 'all' } : { scopeType: 'category', scopeId: sh.dataset.id }); return; }
       const b = e.target.closest('[data-nav]'); if (b) navTo(b.dataset.nav, b.dataset.id);
     });
-    $('browse-bar').addEventListener('click', (e) => { const b = e.target.closest('[data-nav]'); if (b) navTo(b.dataset.nav, b.dataset.id); });
+    $('browse-bar').addEventListener('click', (e) => {
+      const qk = e.target.closest('[data-quick]');
+      if (qk) { const s = state.catById.get(qk.dataset.quick); if (s) Categories.quickNew(s); return; }
+      const b = e.target.closest('[data-nav]'); if (b) navTo(b.dataset.nav, b.dataset.id);
+    });
     list.addEventListener('keydown', (e) => {
       if (e.target.closest('.cart-row')) return;
       if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('product')) { e.preventDefault(); openProduct(e.target.dataset.id); }

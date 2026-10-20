@@ -77,6 +77,17 @@
     return { sum: Inventory.round2(sum), missing };
   }
 
+  /* Existencia realmente disponible para este carrito. Si se edita un pedido apartado, lo que ya tiene reservado
+     está descontado del almacén pero sigue siendo suyo: se suma para no avisar de falta de existencia. */
+  function availFor(t, p) {
+    if (p.quantity === null || p.quantity === undefined) return p.quantity;
+    if (t === 'apartar' && carts.apartar.heldId) {
+      const o = heldAll().find((x) => x.id === carts.apartar.heldId);
+      if (o && o.items && o.items[p.id]) return Inventory.round6(p.quantity + o.items[p.id]);
+    }
+    return p.quantity;
+  }
+
   function maxFor(t, p) {
     return Infinity; // si supera la existencia se avisa y se puede registrar como discrepancia
   }
@@ -104,9 +115,9 @@
     const unknown = p.quantity === null || p.quantity === undefined;
     if (unknown && t === 'entrada') return `<div class="cart-row" data-pid="${p.id}"><span class="muted small-text">Sin existencia registrada: ajústala primero para poder registrar una entrada.</span></div>`;
     const q = qty(t, p.id);
-    const over = t !== 'entrada' && q > 0 && (unknown || (!S().settings.allowOversell && q > p.quantity));
+    const over = t !== 'entrada' && q > 0 && (unknown || (!S().settings.allowOversell && q > availFor(t, p)));
     return `<div class="cart-row ${t}" data-pid="${p.id}">
-      ${over ? `<div class="field-error" style="flex:1 0 100%">${unknown ? 'Existencia sin confirmar: se registrará como discrepancia' : `Solo hay ${esc(fmt(p.quantity))}: se registrará como discrepancia`}</div>` : ''}
+      ${over ? `<div class="field-error" style="flex:1 0 100%">${unknown ? 'Existencia sin confirmar: se registrará como discrepancia' : `Solo hay ${esc(fmt(availFor(t, p)))}: se registrará como discrepancia`}</div>` : ''}
       <div class="cart-step"><button type="button" class="btn secondary small" data-c="add" data-n="-1" aria-label="Quitar uno">−</button>
         <input class="cq" inputmode="decimal" value="${q ? esc(fmt(q)) : ''}" placeholder="0" aria-label="Cantidad de ${esc(p.name)}">
         <button type="button" class="btn secondary small" data-c="add" data-n="1" aria-label="Añadir uno">+</button></div>
@@ -172,8 +183,8 @@
   function renderModeSeg() {
     const el = document.getElementById('mode-seg');
     if (!el) return;
-    el.innerHTML = [['ver', 'Consultar', 0], ['salida', 'Salida', count('salida')], ['entrada', 'Entrada', count('entrada')], ['baja', 'Baja', count('baja')], ['apartar', 'Apartar', count('apartar')], ['pedidos', 'Pedidos', heldActive().length]]
-      .map(([v, l, n]) => `<button type="button" data-mode="${v}" aria-pressed="${mode === v && v !== 'pedidos'}">${l}${n ? ` <span class="badge-n">${n}</span>` : ''}</button>`).join('');
+    el.innerHTML = [['ver', 'Consultar', 0], ['salida', 'Salida', count('salida')], ['entrada', 'Entrada', count('entrada')], ['baja', 'Baja', count('baja')], ['apartar', 'Apartar', count('apartar')], ['pedidos', 'Pedidos', heldActive().length], ['facturas', 'Facturas', 0]]
+      .map(([v, l, n]) => `<button type="button" data-mode="${v}" aria-pressed="${mode === v && v !== 'pedidos' && v !== 'facturas'}">${l}${n ? ` <span class="badge-n">${n}</span>` : ''}</button>`).join('');
   }
 
   function renderBar() {
@@ -225,7 +236,7 @@
       items.sort((a, b) => Inventory.collator.compare(a.p.name, b.p.name));
       return items.length ? items.map(({ p, n }) => {
         const unk = p.quantity === null || p.quantity === undefined;
-        const over = t !== 'entrada' && (unk || (!S().settings.allowOversell && n > p.quantity));
+        const over = t !== 'entrada' && (unk || (!S().settings.allowOversell && n > availFor(t, p)));
         return `<div class="ci" data-pid="${p.id}">
           <div class="ci-main"><b>${esc(p.name)}</b><div class="muted small-text">${esc([p.color, p.presentation].filter(Boolean).join(' · '))}${p.quantity !== null ? ` · Hay ${esc(Inventory.qtyText(p.quantity, p.unit))}` : ''}</div>${over ? `<div class="field-error">${unk ? 'Existencia sin confirmar' : 'Supera la existencia'}: se registrará como discrepancia</div>` : ''}</div>
           <div class="cart-step"><button type="button" class="btn secondary small" data-ci="dec" aria-label="Quitar uno">−</button>
@@ -249,7 +260,7 @@
 
     let confirmed = null; let savedHeld = null;
     await UI.modal({
-      title: t === 'apartar' && c().heldId ? `Editando pedido apartado${heldOf(c().heldId) ? ' n.º ' + heldOf(c().heldId).num : ''}` : L.cart, html, cls: 'sheet',
+      title: t === 'apartar' && c().heldId ? `${heldOf(c().heldId) && heldOf(c().heldId).reopened ? 'Corrigiendo factura' : 'Editando pedido apartado'}${heldOf(c().heldId) ? ' n.º ' + heldOf(c().heldId).num : ''}` : L.cart, html, cls: 'sheet',
       actions: [{ id: 'cancel', label: 'Seguir añadiendo', kind: 'ghost' }, { id: 'clear', label: 'Vaciar', kind: 'danger-ghost' }, { id: 'ok', label: L.ok, kind: 'primary' }],
       onOpen(d) {
         const q = (s) => d.body.querySelector(s);
@@ -342,7 +353,13 @@
     if (savedHeld) await Settings.load();
     await App.refresh();
     refreshUI();
-    if (savedHeld) { UI.toast(`Pedido apartado guardado: ${Object.keys(savedHeld.items).length} producto${Object.keys(savedHeld.items).length === 1 ? '' : 's'} descontados del almacén. Se factura desde «Pedidos».`, 'ok'); setMode('ver'); }
+    if (savedHeld) {
+      setMode('ver');
+      if (savedHeld.reopened) {
+        const o = heldOf(savedHeld.id) || savedHeld;
+        try { if (!(await invoiceHeld(o))) UI.toast('Cambios guardados. Queda como «Corrección de factura» en Pedidos; fácturala cuando quieras.', 'ok'); } catch (er) { UI.toast(DB.friendlyError(er), 'error'); }
+      } else UI.toast(`Pedido apartado guardado: ${Object.keys(savedHeld.items).length} producto${Object.keys(savedHeld.items).length === 1 ? '' : 's'} descontados del almacén. Se factura desde «Pedidos».`, 'ok');
+    }
     if (confirmed) await showDone(confirmed);
   }
 
@@ -371,7 +388,7 @@
     const snap = heldSnapshot(o);
     const units = Object.values(o.items || {}).reduce((a, b) => a + b, 0);
     const tot = heldTotal(o);
-    return `<div class="card" data-oid="${o.id}" style="margin-bottom:8px"><b>Pedido n.º ${o.num}${o.party ? ` — ${esc(o.party)}` : ''}</b>
+    return `<div class="card" data-oid="${o.id}" style="margin-bottom:8px"><b>${o.reopened && o.status === 'apartado' ? 'Corrección de factura' : 'Pedido'} n.º ${o.num}${o.party ? ` — ${esc(o.party)}` : ''}</b>
       <div class="muted small-text">${snap.length} producto${snap.length === 1 ? '' : 's'} · ${esc(fmt(units))} unidades${tot ? ` · ${esc(money(tot))}` : ''} · ${o.status === 'apartado' ? 'Apartado' : o.status === 'facturado' ? 'Facturado' : 'Cancelado'}</div>
       <div class="muted small-text">${snap.slice(0, 4).map((x) => esc(`${fmt(x.n)} × ${nameOf(x.p)}`)).join('<br>')}${snap.length > 4 ? `<br>… y ${snap.length - 4} más` : ''}</div>
       ${o.status === 'apartado' ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn small" data-hv="edit">Editar</button><button type="button" class="btn small" data-hv="invoice">Facturar</button><button type="button" class="btn small danger-ghost" data-hv="cancel">Cancelar pedido</button></div>` : ''}</div>`;
@@ -391,20 +408,13 @@
       if (!o) return;
       try {
         if (act === 'edit') {
-          if (count('apartar') && !(await UI.confirm({ title: 'Reemplazar el pedido en curso', message: 'Hay un pedido apartado sin guardar. Si editas este, se descartará lo que tenías sin guardar.', okLabel: 'Editar este' }))) return;
-          carts.apartar = Object.assign(blankCart(), { items: Object.assign({}, o.items), prices: Object.assign({}, o.prices || {}), party: o.party || '', note: o.note || '', heldId: o.id });
-          persist(); await d.close(); setMode('apartar'); await open('apartar');
+          if (!(await editHeld(o))) return;
+          await d.close(); setMode('apartar'); await open('apartar');
         } else if (act === 'invoice') {
-          const snap = heldSnapshot(o); const tot = heldTotal(o);
-          if (!(await UI.confirm({ title: 'Facturar el pedido', message: `Pedido n.º ${o.num}${o.party ? ' de ' + o.party : ''}: ${snap.length} producto${snap.length === 1 ? '' : 's'}${tot ? `, total ${money(tot)}` : ''}. Ya está descontado del almacén; al facturar se genera el recibo y ya no se podrá editar.`, okLabel: 'Facturar' }))) return;
-          const fp = {}; for (const x of snap) if (x.price !== null) fp[x.p.id] = x.price;
-          await Inventory.invoiceHeldOrder(o.id, fp);
-          await Settings.load(); await App.refresh(); refreshUI();
-          redraw();
-          await showDone({ t: 'salida', party: o.party || '', note: o.note || '', snapshot: snap, out: {}, currency: S().settings.currency, discrepancies: 0, reason: '' });
+          if (!(await invoiceHeld(o))) return;
           redraw();
         } else if (act === 'cancel') {
-          if (!(await UI.confirm({ title: 'Cancelar el pedido apartado', message: 'Los productos del pedido vuelven al almacén (queda en el historial). Esto no se puede deshacer.', okLabel: 'Cancelar pedido', cancelLabel: 'Volver', danger: true }))) return;
+          if (!(await UI.confirm({ title: o.reopened ? 'Anular la factura' : 'Cancelar el pedido apartado', message: o.reopened ? 'Este pedido venía de una factura. Si lo cancelas, TODOS sus productos vuelven al almacén y la factura queda anulada (queda en el historial). Esto no se puede deshacer.' : 'Los productos del pedido vuelven al almacén (queda en el historial). Esto no se puede deshacer.', okLabel: o.reopened ? 'Anular factura' : 'Cancelar pedido', cancelLabel: 'Volver', danger: true }))) return;
           await Inventory.cancelHeldOrder(o.id);
           await Settings.load(); await App.refresh(); refreshUI();
           redraw();
@@ -416,15 +426,155 @@
     d.foot.addEventListener('click', handler);
   }
 
+  /* Carga un pedido apartado en el carrito de «Apartar» para editarlo. Devuelve false si el usuario se arrepiente. */
+  async function editHeld(o) {
+    if (count('apartar') && carts.apartar.heldId !== o.id && !(await UI.confirm({ title: 'Reemplazar el pedido en curso', message: 'Hay un pedido apartado sin guardar. Si editas este, se descartará lo que tenías sin guardar.', okLabel: 'Editar este' }))) return false;
+    carts.apartar = Object.assign(blankCart(), { items: Object.assign({}, o.items), prices: Object.assign({}, o.prices || {}), party: o.party || '', note: o.note || '', heldId: o.id });
+    persist();
+    return true;
+  }
+
+  /* Factura un pedido apartado (también sirve para facturar de nuevo una corrección). */
+  async function invoiceHeld(o) {
+    const snap = heldSnapshot(o); const tot = heldTotal(o);
+    const fix = !!o.reopened;
+    if (!(await UI.confirm({ title: fix ? 'Facturar la corrección' : 'Facturar el pedido', message: `Pedido n.º ${o.num}${o.party ? ' de ' + o.party : ''}: ${snap.length} producto${snap.length === 1 ? '' : 's'}${tot ? `, total ${money(tot)}` : ''}. Ya está descontado del almacén; al facturar se genera el recibo${fix ? ' corregido' : ''} y ya no se podrá editar (si hace falta, se puede volver a corregir desde «Facturas»).`, okLabel: 'Facturar' }))) return false;
+    const fp = {}; for (const x of snap) if (x.price !== null) fp[x.p.id] = x.price;
+    await Inventory.invoiceHeldOrder(o.id, fp);
+    await Settings.load(); await App.refresh(); refreshUI();
+    await showDone({ t: 'salida', party: o.party || '', note: o.note || '', snapshot: snap, out: {}, currency: S().settings.currency, discrepancies: 0, reason: '', at: Date.now() });
+    return true;
+  }
+
+  /* ---- Historial de facturas ---- */
+  const dayLabel = (ts) => new Date(ts).toLocaleDateString('es', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  async function loadInvoices() {
+    const mv = await DB.getAll('movements');
+    const held = heldAll();
+    const heldIds = new Set(held.map((o) => o.id));
+    const out = [];
+    for (const o of held) {
+      if (o.status !== 'facturado') continue;
+      const snapshot = Object.entries(o.items || {}).map(([pid, n]) => ({ p: productOf(pid), n, price: o.prices && o.prices[pid] !== undefined ? o.prices[pid] : null })).filter((x) => x.p);
+      out.push({ id: o.id, num: o.num, party: o.party || '', note: o.note || '', at: o.invoicedAt || o.updatedAt, corrected: o.reopened || 0, snapshot });
+    }
+    const groups = new Map();
+    for (const m of mv) {
+      if (m.type !== 'salida' || !m.orderId || m.held || m.heldId || heldIds.has(m.orderId)) continue;
+      if (!groups.has(m.orderId)) groups.set(m.orderId, []);
+      groups.get(m.orderId).push(m);
+    }
+    for (const [oid, list] of groups) {
+      const per = new Map();
+      for (const m of list) {
+        const cur = per.get(m.productId) || { n: 0, price: null, m, disc: false };
+        cur.n = Inventory.round6(cur.n + m.quantity);
+        if (typeof m.price === 'number') cur.price = m.price;
+        if (m.discrepancy) cur.disc = true;
+        per.set(m.productId, cur);
+      }
+      const snapshot = [...per.entries()].map(([pid, x]) => ({
+        p: productOf(pid) || { id: pid, name: x.m.productName, color: '', brand: x.m.brand || '', unit: x.m.unit || '', categoryId: null, subcategoryId: null },
+        n: x.n, price: x.price, disc: x.disc,
+      }));
+      const first = list.slice().sort((a, b) => a.createdAt - b.createdAt)[0];
+      const note = String(first.note || '');
+      out.push({ id: oid, num: null, party: first.party || '', note: /^Pedido (facturado|apartado)/.test(note) ? '' : note, at: first.createdAt, corrected: 0, snapshot });
+    }
+    return out.sort((a, b) => b.at - a.at);
+  }
+  const invUnits = (iv) => iv.snapshot.reduce((a, x) => a + x.n, 0);
+  const invTotal = (iv) => Inventory.round2(iv.snapshot.reduce((a, x) => a + (x.price === null || x.price === undefined ? 0 : x.n * x.price), 0));
+  const invHasPrice = (iv) => iv.snapshot.some((x) => x.price !== null && x.price !== undefined);
+
+  async function openInvoices() {
+    let all = await loadInvoices();
+    let q = ''; let shown = 40;
+    const filtered = () => {
+      const tokens = Inventory.norm(q).split(/\s+/).filter(Boolean);
+      if (!tokens.length) return all;
+      return all.filter((iv) => {
+        const hay = Inventory.norm(`${iv.party} ${iv.note} ${dayLabel(iv.at)} ${dateText(iv.at)} ${iv.snapshot.map((x) => nameOf(x.p)).join(' ')}`);
+        return tokens.every((t) => hay.includes(t));
+      });
+    };
+    const listHtml = () => {
+      const list = filtered();
+      if (!all.length) return '<div class="empty"><p>Aún no hay facturas. Cada salida que confirmes con cliente aparecerá aquí.</p></div>';
+      if (!list.length) return '<div class="empty"><p>No hay facturas que coincidan con la búsqueda.</p></div>';
+      return `<div class="muted small-text" style="margin-bottom:6px">${list.length} factura${list.length === 1 ? '' : 's'}</div>` + list.slice(0, shown).map((iv) => `<div class="card" data-inv="${esc(iv.id)}" style="margin-bottom:8px;cursor:pointer" role="button" tabindex="0">
+        <b>${esc(iv.party || 'Sin cliente')}</b>${iv.corrected ? ' <span class="badge arch">Corregida</span>' : ''}
+        <div class="muted small-text">${esc(dateText(iv.at))} · ${iv.snapshot.length} producto${iv.snapshot.length === 1 ? '' : 's'} · ${esc(fmt(invUnits(iv)))} unidades${invHasPrice(iv) ? ` · <b>${esc(money(invTotal(iv)))}</b>` : ''}</div>
+        <div class="muted small-text">${iv.snapshot.slice(0, 3).map((x) => esc(`${fmt(x.n)} × ${nameOf(x.p)}`)).join('<br>')}${iv.snapshot.length > 3 ? `<br>… y ${iv.snapshot.length - 3} más` : ''}</div></div>`).join('')
+        + (list.length > shown ? '<button type="button" class="btn secondary" data-iv="more">Mostrar más</button>' : '');
+    };
+    const d = UI.dialog({ title: 'Facturas', cls: 'full', html: `<div class="stack"><input type="search" id="iv-q" placeholder="Buscar por cliente, producto o fecha" autocomplete="off" aria-label="Buscar facturas"><div id="iv-list">${listHtml()}</div></div>` });
+    d.setFoot('<button type="button" class="btn secondary" data-iv="close">Cerrar</button>');
+    const redraw = () => { d.body.querySelector('#iv-list').innerHTML = listHtml(); };
+    d.body.querySelector('#iv-q').addEventListener('input', (e) => { q = e.target.value; shown = 40; redraw(); });
+    const detail = async (iv) => {
+      const wp = invHasPrice(iv);
+      const html = `<div class="stack">
+        <div class="notice info"><b>${esc(iv.party || 'Sin cliente')}</b> · ${esc(dateText(iv.at))}${iv.corrected ? ` · corregida ${iv.corrected} vez${iv.corrected === 1 ? '' : 'es'}` : ''}</div>
+        ${iv.snapshot.map((x) => `<div class="ci-line"><b>${esc(nameOf(x.p))}</b><div class="muted small-text">${esc(fmt(x.n))} ${esc(Inventory.unitText(x.p.unit, x.n))}${x.price !== null && x.price !== undefined ? ` × ${esc(fmt(x.price))} = ${esc(money(x.n * x.price))}` : ' · sin precio'}${x.disc ? ' · sin descontar (discrepancia)' : ''}</div></div>`).join('')}
+        <div class="ci-grand">${esc(fmt(invUnits(iv)))} unidades${wp ? ` · Total <b>${esc(money(invTotal(iv)))}</b>` : ''}</div>
+        ${iv.note ? `<div class="muted small-text">Nota: ${esc(iv.note)}</div>` : ''}
+        <p class="muted small-text"><b>Corregir pedido</b>: la factura vuelve a «pedido apartado» (sus productos siguen reservados, no se cuentan dos veces). Cambias lo que haga falta y la facturas otra vez; el recibo nuevo reemplaza al anterior.</p></div>`;
+      return UI.modal({
+        title: 'Factura', html, cls: 'sheet',
+        actions: [{ id: 'cancel', label: 'Cerrar', kind: 'ghost' }, { id: 'receipt', label: 'Ver recibo', kind: 'secondary' }, { id: 'fix', label: 'Corregir pedido', kind: 'primary' }],
+        async onAction(id) {
+          if (id === 'receipt') {
+            await showDone({ t: 'salida', party: iv.party, note: iv.note, snapshot: iv.snapshot, out: {}, currency: S().settings.currency, discrepancies: 0, reason: '', at: iv.at, reprint: true });
+            return false;
+          }
+          if (id !== 'fix') return;
+          if (!(await UI.confirm({ title: 'Corregir este pedido', message: 'La factura se abrirá como pedido apartado para que le agregues o quites productos. Las existencias no cambian hasta que modifiques cantidades. ¿Continuar?', okLabel: 'Corregir' }))) return false;
+          try {
+            const r = await Inventory.reopenInvoice(iv.id);
+            await Settings.load(); await App.refresh(); refreshUI();
+            if (!(await editHeld(heldOf(r.order.id) || r.order))) return false;
+            if (r.skipped) UI.toast(`${r.skipped} producto${r.skipped === 1 ? '' : 's'} con discrepancia no se incluye${r.skipped === 1 ? '' : 'n'} porque nunca descontaron existencias.`);
+            fixId = r.order.id;
+          } catch (er) { UI.toast(DB.friendlyError(er), 'error'); return false; }
+        },
+      });
+    };
+    let fixId = null;
+    const handler = async (e) => {
+      const b = e.target.closest('[data-iv]');
+      if (b) { if (b.dataset.iv === 'close') d.close(); else if (b.dataset.iv === 'more') { shown += 40; redraw(); } return; }
+      const card = e.target.closest('[data-inv]');
+      if (!card) return;
+      const iv = all.find((x) => x.id === card.dataset.inv);
+      if (!iv) return;
+      await detail(iv);
+      if (fixId) { await d.close(); setMode('apartar'); await open('apartar'); }
+    };
+    d.body.addEventListener('click', handler);
+    d.foot.addEventListener('click', handler);
+    d.body.addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-inv]')) { e.preventDefault(); handler(e); } });
+  }
+
   function reasonList() { return [...Inventory.BAJA_REASONS, ...((S().settings.customReasons) || [])]; }
   const todayStr = () => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
   const dayMs = (v) => { if (!v) return null; const [y, m, d] = v.split('-').map(Number); const ts = new Date(y, m - 1, d, 12, 0, 0).getTime(); return Number.isFinite(ts) ? ts : null; };
 
   const hasPrices = (r) => r.t === 'salida' && r.snapshot.some((x) => x.price !== null && x.price !== undefined);
   const lineTotal = (x) => (x.price === null || x.price === undefined ? null : Inventory.round2(x.n * x.price));
+  const noPrice = (r) => r.snapshot.filter((x) => x.price === null || x.price === undefined).length;
+  const noPriceNote = (n) => `${n} producto${n === 1 ? '' : 's'} sin precio: no ${n === 1 ? 'está incluido' : 'están incluidos'} en el total`;
   const grand = (r) => Inventory.round2(r.snapshot.reduce((a, x) => a + (lineTotal(x) || 0), 0));
+  /* Fiado: líneas (por posición) que el cliente no paga ahora. Solo afecta al recibo; no se guarda. */
+  const isUnpaid = (o, i) => !!(o.unpaid && o.unpaid.includes(i));
+  function paySplit(r, o) {
+    let pend = 0; let n = 0;
+    r.snapshot.forEach((x, i) => { const lt = lineTotal(x); if (lt !== null && isUnpaid(o, i)) { pend += lt; n++; } });
+    pend = Inventory.round2(pend);
+    return { any: n > 0, pending: pend, paid: Inventory.round2(grand(r) - pend) };
+  }
   const nameOf = (p) => `${p.name}${p.color && !Inventory.norm(p.name).includes(Inventory.norm(p.color)) ? ` (${p.color})` : ''}`;
-  const dateText = () => new Date().toLocaleDateString('es', { dateStyle: 'long' });
+  const dateText = (ts) => new Date(ts || Date.now()).toLocaleDateString('es', { dateStyle: 'long' });
 
   /* Cuántas unidades salen de cada categoría y, dentro de ella, de cada subcategoría
      (p. ej. «Tintes capilares: 40 tubos» y debajo «Stereo: 17 tubos»). */
@@ -443,41 +593,69 @@
       if (sub && top) { const sg = t.subs.get(sub.name) || { name: sub.name, units: new Map(), order: sub.order || 0 }; add(sg.units, u, x.n); t.subs.set(sub.name, sg); }
       tops.set(tn, t);
     }
-    return [...tops.values()].sort((a, b) => a.order - b.order).map((t) => ({
-      name: t.name, text: unitsText(t.units),
-      subs: [...t.subs.values()].sort((a, b) => a.order - b.order).map((sg) => ({ name: sg.name, text: unitsText(sg.units) })),
-    }));
+    return [...tops.values()].sort((a, b) => a.order - b.order).map((t) => {
+      const rest = new Map(t.units);
+      for (const sg of t.subs.values()) for (const [u, n] of sg.units) rest.set(u, Inventory.round6((rest.get(u) || 0) - n));
+      for (const [u, n] of [...rest]) if (n <= 0) rest.delete(u);
+      return {
+        name: t.name, text: unitsText(t.units), rest: rest.size ? unitsText(rest) : '',
+        subs: [...t.subs.values()].sort((a, b) => a.order - b.order).map((sg) => ({ name: sg.name, text: unitsText(sg.units) })),
+      };
+    });
+  }
+
+  /* Filas de totales según lo elegido: categorías con sus subcategorías debajo, solo categorías,
+     o solo subcategorías (lista plana: útil si solo interesa saber cuántos Stereo, cuántos Oggy…). */
+  function totalsRows(r, o) {
+    const tree = groupTotals(r);
+    if (o.cats) {
+      const rows = [];
+      for (const g of tree) { rows.push({ name: g.name, text: g.text, ind: 0, bold: true }); if (o.subs) for (const sg of g.subs) rows.push({ name: sg.name, text: sg.text, ind: 1, bold: false }); }
+      return { title: 'TOTAL POR CATEGORÍA', rows };
+    }
+    if (!o.subs) return { title: '', rows: [] };
+    const rows = [];
+    for (const g of tree) {
+      if (g.subs.length) {
+        for (const sg of g.subs) rows.push({ name: sg.name, text: sg.text, ind: 0, bold: true });
+        if (g.rest) rows.push({ name: g.name, text: g.rest, ind: 0, bold: true });
+      } else rows.push({ name: g.name, text: g.text, ind: 0, bold: true });
+    }
+    return { title: 'TOTAL POR SUBCATEGORÍA', rows };
   }
 
   /* Opciones del recibo (se recuerdan): compacto/completo, precios, totales por categoría y por subcategoría, total de unidades, fecha. */
   const RDEF = { compact: false, prices: true, cats: true, subs: true, units: true, date: true, color: true };
   const rprefs = () => Object.assign({}, RDEF, S().settings.receiptPrefs && typeof S().settings.receiptPrefs === 'object' ? S().settings.receiptPrefs : {});
-  const ropts = (r, o) => { const x = Object.assign({}, rprefs(), o && typeof o === 'object' ? o : (typeof o === 'boolean' ? { prices: o } : {})); x.prices = x.prices !== false && hasPrices(r); x.subs = x.subs && x.cats; return x; };
+  const ropts = (r, o) => { const x = Object.assign({}, rprefs(), o && typeof o === 'object' ? o : (typeof o === 'boolean' ? { prices: o } : {})); x.prices = x.prices !== false && hasPrices(r); return x; };
   const itemName = (p, o) => (o.color ? nameOf(p) : p.name);
 
-  /* Texto: completo = cada producto en 2 líneas cortas; compacto = una línea por producto. */
-  function summaryText(r, withPrices) {
+  /* Texto: completo = cada producto en 2 líneas cortas; compacto = una línea por producto.
+     bold: pone los nombres entre asteriscos (WhatsApp los muestra en negrita). */
+  function summaryText(r, withPrices, bold) {
     const o = ropts(r, withPrices);
+    const B = (s) => (bold ? `*${s}*` : s);
     const head = `${r.t === 'salida' ? 'PEDIDO' : 'ENTRADA'}${r.party ? ` — ${r.party}` : ''}`;
-    const lines = o.compact ? [o.date ? `${head} · ${dateText()}` : head] : [head, ...(o.date ? [dateText()] : []), ''];
-    for (const x of r.snapshot) {
+    const lines = o.compact ? [B(o.date ? `${head} · ${dateText(r.at)}` : head)] : [B(head), ...(o.date ? [dateText(r.at)] : []), ''];
+    r.snapshot.forEach((x, i) => {
       const lt = lineTotal(x);
       const un = Inventory.unitText(x.p.unit, x.n);
-      if (o.compact) lines.push(o.prices && lt !== null ? `${fmt(x.n)} × ${itemName(x.p, o)} = ${fmt(lt)}` : `${fmt(x.n)} × ${itemName(x.p, o)}`);
+      const fi = o.prices && lt !== null && isUnpaid(o, i) ? ' — PENDIENTE' : '';
+      if (o.compact) lines.push(o.prices && lt !== null ? `${fmt(x.n)} × ${B(itemName(x.p, o))} = ${fmt(lt)}${fi}` : `${fmt(x.n)} × ${B(itemName(x.p, o))}${o.prices ? ' (sin precio)' : ''}`);
       else {
-        lines.push(itemName(x.p, o));
-        lines.push(o.prices && lt !== null ? `   ${fmt(x.n)} × ${fmt(x.price)} = ${fmt(lt)} ${r.currency}` : `   ${fmt(x.n)} ${un}`);
+        lines.push(B(itemName(x.p, o)));
+        lines.push(o.prices && lt !== null ? `   ${fmt(x.n)} × ${fmt(x.price)} = ${fmt(lt)} ${r.currency}${fi}` : `   ${fmt(x.n)} ${un}${o.prices ? ' — sin precio' : ''}`);
       }
+    });
+    const tr = totalsRows(r, o);
+    if (tr.rows.length) {
+      lines.push('', o.compact ? (o.cats ? 'Por categoría:' : 'Por subcategoría:') : tr.title);
+      for (const g of tr.rows) lines.push(`${g.ind ? '   ' : ''}${g.name}: ${g.text}`);
     }
-    if (o.cats) {
-      lines.push('', o.compact ? 'Por categoría:' : 'TOTAL POR CATEGORÍA');
-      for (const g of groupTotals(r)) {
-        lines.push(`${g.name}: ${g.text}`);
-        if (o.subs) for (const sg of g.subs) lines.push(`   ${sg.name}: ${sg.text}`);
-      }
-    }
-    if (o.units) lines.push(...(o.compact && !o.cats ? [] : ['']), `Total: ${fmt(r.snapshot.reduce((a, x) => a + x.n, 0))} unidades`);
-    if (o.prices) lines.push(`TOTAL A PAGAR: ${fmt(grand(r))} ${r.currency}`);
+    if (o.units) lines.push(...(o.compact && !tr.rows.length ? [] : ['']), `Total: ${fmt(r.snapshot.reduce((a, x) => a + x.n, 0))} unidades`);
+    if (o.prices) lines.push(B(`TOTAL A PAGAR: ${fmt(grand(r))} ${r.currency}`));
+    if (o.prices) { const ps = paySplit(r, o); if (ps.any) lines.push(B(`PAGADO: ${fmt(ps.paid)} ${r.currency}`), B(`PENDIENTE: ${fmt(ps.pending)} ${r.currency}`)); }
+    if (o.prices && noPrice(r)) lines.push(`(${noPriceNote(noPrice(r))})`);
     if (r.note) lines.push('', r.note);
     return lines.join('\n');
   }
@@ -513,39 +691,63 @@
     const cv = canvasFor((ctx, { W, PAD, FONT, wrap, dry }) => {
       let y = PAD * (o.compact ? 0.6 : 1);
       const txt = (s, font, color, x, align) => { if (dry) return; ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align || 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillText(s, x, y); };
-      const rule = () => { if (!dry) { ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = o.compact ? 1 : 2; ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(W - PAD, y); ctx.stroke(); } };
+      const rule = (light) => { if (!dry) { ctx.strokeStyle = light ? '#e2e8f0' : '#cbd5e1'; ctx.lineWidth = o.compact ? 1 : 2; ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(W - PAD, y); ctx.stroke(); } };
       const LH = f(40);
       y += f(34); txt(r.t === 'salida' ? 'PEDIDO' : 'ENTRADA', `800 ${f(38)}px ${FONT}`, '#0f766e', PAD);
       if (o.compact && (r.party || o.date)) {
-        const l = [r.party, o.date ? dateText() : ''].filter(Boolean).join(' · ');
+        const l = [r.party, o.date ? dateText(r.at) : ''].filter(Boolean).join(' · ');
         for (const t of wrap(l, `600 ${f(28)}px ${FONT}`, W - 2 * PAD)) { y += f(36); txt(t, `600 ${f(28)}px ${FONT}`, '#334155', PAD); }
         y += f(12);
       } else {
         y += 14;
-        if (r.party) for (const l of wrap(r.party, `700 ${f(32)}px ${FONT}`, W - 2 * PAD)) { y += f(40); txt(l, `700 ${f(32)}px ${FONT}`, '#0f172a', PAD); }
-        if (o.date) { y += f(36); txt(dateText(), `500 ${f(26)}px ${FONT}`, '#475569', PAD); }
+        if (r.party) for (const l of wrap(r.party, `800 ${f(34)}px ${FONT}`, W - 2 * PAD)) { y += f(42); txt(l, `800 ${f(34)}px ${FONT}`, '#0f172a', PAD); }
+        if (o.date) { y += f(36); txt(dateText(r.at), `500 ${f(26)}px ${FONT}`, '#475569', PAD); }
         y += 22;
       }
       rule(); y += o.compact ? 4 : 10;
-      const priceW = o.prices ? f(o.compact ? 150 : 220) : 0;
-      const qx = W - PAD - priceW;
-      for (const x of r.snapshot) {
-        const lt = lineTotal(x);
-        const qtxt = o.prices && lt !== null ? `${fmt(x.n)} × ${fmt(x.price)}` : `${fmt(x.n)}`;
-        const qW = f(o.compact ? 150 : 190);
-        const lines = wrap(itemName(x.p, o), `650 ${f(30)}px ${FONT}`, (o.prices ? qx - PAD - qW + f(40) : W - 2 * PAD - qW));
-        const top = y;
-        lines.forEach((l) => { y += LH - (o.compact ? 4 : 0); txt(l, `650 ${f(30)}px ${FONT}`, '#0f172a', PAD); });
-        const saved = y; y = top + LH - (o.compact ? 4 : 0);
-        txt(qtxt, `700 ${f(30)}px ${FONT}`, '#0f172a', o.prices ? qx + 10 : W - PAD, 'right');
-        if (o.prices) txt(lt !== null ? fmt(lt) : '—', `700 ${f(30)}px ${FONT}`, '#0f172a', W - PAD, 'right');
-        y = saved + (o.compact ? 6 : 16); if (!o.compact) { rule(); y += 10; }
+      const NAME = '#0b1220'; const SOFT = '#475569';
+      if (o.compact) {
+        /* Compacto: una fila por producto; el nombre en negrita a la izquierda y «cantidad × precio» y total a la derecha. */
+        const priceW = o.prices ? f(150) : 0;
+        const qx = W - PAD - priceW;
+        const qW = f(150);
+        for (const [i, x] of r.snapshot.entries()) {
+          const lt = lineTotal(x);
+          const qtxt = o.prices && lt !== null ? `${fmt(x.n)} × ${fmt(x.price)}` : `${fmt(x.n)}`;
+          const lines = wrap(itemName(x.p, o), `800 ${f(31)}px ${FONT}`, (o.prices ? qx - PAD - qW - 2 : W - 2 * PAD - qW));
+          const top = y; const LHc = LH - 4;
+          lines.forEach((l) => { y += LHc; txt(l, `800 ${f(31)}px ${FONT}`, NAME, PAD); });
+          const saved = y; y = top + LHc;
+          txt(qtxt, `600 ${f(28)}px ${FONT}`, SOFT, o.prices ? qx + 10 : W - PAD, 'right');
+          if (o.prices) txt(lt !== null ? fmt(lt) : '—', `800 ${f(30)}px ${FONT}`, lt !== null && isUnpaid(o, i) ? '#c2410c' : NAME, W - PAD, 'right');
+          y = saved + 6;
+        }
+        rule(); y += 4;
+      } else {
+        /* Completo: el nombre grande y en negrita en su propia línea; debajo, «cantidad × precio» a la izquierda y el total a la derecha. */
+        for (const [i, x] of r.snapshot.entries()) {
+          const lt = lineTotal(x);
+          const un_ = lt !== null && isUnpaid(o, i);
+          const lines = wrap(itemName(x.p, o), `800 ${f(34)}px ${FONT}`, W - 2 * PAD);
+          y += 8;
+          lines.forEach((l) => { y += f(42); txt(l, `800 ${f(34)}px ${FONT}`, NAME, PAD); });
+          y += f(38);
+          if (o.prices && lt !== null) {
+            txt(`${fmt(x.n)} × ${fmt(x.price)}`, `600 ${f(28)}px ${FONT}`, SOFT, PAD);
+            txt(fmt(lt), `800 ${f(32)}px ${FONT}`, un_ ? '#c2410c' : '#0f766e', W - PAD, 'right');
+            if (un_) { ctx.font = `600 ${f(28)}px ${FONT}`; const w0 = dry ? 0 : ctx.measureText(`${fmt(x.n)} × ${fmt(x.price)}`).width; txt('· PENDIENTE', `800 ${f(24)}px ${FONT}`, '#c2410c', PAD + w0 + 14); }
+          } else {
+            txt(`${fmt(x.n)} ${Inventory.unitText(x.p.unit, x.n)}`, `700 ${f(30)}px ${FONT}`, '#0f766e', PAD);
+            if (o.prices) txt('sin precio', `600 ${f(26)}px ${FONT}`, '#b45309', W - PAD, 'right');
+          }
+          y += 14; rule(true); y += 4;
+        }
       }
-      if (o.compact) { rule(); y += 4; }
-      if (o.cats) {
-        y += f(o.compact ? 30 : 44); txt('TOTAL POR CATEGORÍA', `800 ${f(26)}px ${FONT}`, '#0f766e', PAD);
+      const tr = totalsRows(r, o);
+      if (tr.rows.length) {
+        y += f(o.compact ? 30 : 44); txt(tr.title, `800 ${f(26)}px ${FONT}`, '#0f766e', PAD);
         const row = (name, text, ind, bold) => {
-          const f1 = `${bold ? 700 : 500} ${f(28)}px ${FONT}`; const f2 = `700 ${f(28)}px ${FONT}`;
+          const f1 = `${bold ? 800 : 500} ${f(28)}px ${FONT}`; const f2 = `700 ${f(28)}px ${FONT}`;
           const gl = wrap(text, f2, W * 0.45);
           const top = y;
           wrap(name, f1, W - 2 * PAD - W * 0.47 - ind).forEach((l) => { y += f(38); txt(l, f1, bold ? '#0f172a' : '#334155', PAD + ind); });
@@ -553,11 +755,16 @@
           gl.forEach((l) => { y += f(38); txt(l, f2, bold ? '#0f172a' : '#334155', W - PAD, 'right'); });
           y = Math.max(y, end);
         };
-        for (const g of groupTotals(r)) { row(g.name, g.text, 0, true); if (o.subs) for (const sg of g.subs) row(sg.name, sg.text, f(28), false); }
+        for (const g of tr.rows) row(g.name, g.text, g.ind ? f(28) : 0, g.bold);
         y += 8; rule();
       }
       if (o.units) { y += f(o.compact ? 34 : 36); txt(`Total: ${fmt(r.snapshot.reduce((a, x) => a + x.n, 0))} unidades`, `600 ${f(28)}px ${FONT}`, '#334155', PAD); }
       if (o.prices) { y += f(o.compact ? 44 : 56); txt('TOTAL A PAGAR', `800 ${f(32)}px ${FONT}`, '#0f172a', PAD); txt(`${fmt(grand(r))} ${r.currency}`, `800 ${f(38)}px ${FONT}`, '#0f766e', W - PAD, 'right'); }
+      if (o.prices) { const ps = paySplit(r, o); if (ps.any) {
+        y += f(o.compact ? 38 : 46); txt('PAGADO', `800 ${f(30)}px ${FONT}`, '#047857', PAD); txt(`${fmt(ps.paid)} ${r.currency}`, `800 ${f(34)}px ${FONT}`, '#047857', W - PAD, 'right');
+        y += f(o.compact ? 38 : 46); txt('PENDIENTE', `800 ${f(30)}px ${FONT}`, '#c2410c', PAD); txt(`${fmt(ps.pending)} ${r.currency}`, `800 ${f(34)}px ${FONT}`, '#c2410c', W - PAD, 'right');
+      } }
+      if (o.prices && noPrice(r)) for (const l of wrap(`* ${noPriceNote(noPrice(r))}`, `500 ${f(24)}px ${FONT}`, W - 2 * PAD)) { y += f(34); txt(l, `500 ${f(24)}px ${FONT}`, '#b45309', PAD); }
       if (r.note) for (const l of wrap(r.note, `500 ${f(26)}px ${FONT}`, W - 2 * PAD)) { y += f(38); txt(l, `500 ${f(26)}px ${FONT}`, '#475569', PAD); }
       return y + PAD * (o.compact ? 0.7 : 1);
     }, o.compact ? 600 : 760);
@@ -607,32 +814,32 @@
     const wp = hasPrices(r);
     const pf = rprefs();
     const sw = (id, label, on, hint) => `<label class="switch"><span class="sw-text">${label}${hint ? `<small>${hint}</small>` : ''}</span><input type="checkbox" id="${id}" ${on ? 'checked' : ''}></label>`;
-    const html = `<div class="stack"><div class="issue ok"><b>Listo.</b> ${r.snapshot.length} producto${r.snapshot.length === 1 ? '' : 's'}, ${fmt(totalU)} unidades${r.party ? ` · ${esc(r.party)}` : ''}${wp ? `<br>Total: <b>${esc(money(grand(r)))}</b>` : ''}. Las existencias ya se actualizaron y el pedido quedó en Movimientos.</div>
+    const html = `<div class="stack"><div class="issue ok"><b>${r.reprint ? 'Recibo de la factura.' : 'Listo.'}</b> ${r.snapshot.length} producto${r.snapshot.length === 1 ? '' : 's'}, ${fmt(totalU)} unidades${r.party ? ` · ${esc(r.party)}` : ''}${wp ? `<br>Total: <b>${esc(money(grand(r)))}</b>` : ''}.${r.reprint ? '' : ' Las existencias ya se actualizaron y el pedido quedó en Movimientos.'}</div>
       <div class="seg" id="dn-fmt"><button type="button" data-f="full" aria-pressed="${!pf.compact}">Completa</button><button type="button" data-f="compact" aria-pressed="${pf.compact}">Compacta</button></div>
       <details class="card" ${''}><summary><b>Qué incluir en el recibo</b></summary><div class="stack" style="margin-top:8px">
         ${wp ? sw('dn-prices', 'Precios y total a pagar', pf.prices) : ''}
         ${sw('dn-cats', 'Totales por categoría', pf.cats)}
-        ${sw('dn-subs', 'Totales por subcategoría', pf.subs, 'Solo si están los totales por categoría')}
+        ${sw('dn-subs', 'Totales por subcategoría', pf.subs, 'Puedes elegir solo este: ejemplo «Stereo: 17 tubos», sin los totales de toda la categoría')}
         ${sw('dn-units', 'Total de unidades', pf.units)}
         ${sw('dn-date', 'Fecha', pf.date)}
         ${sw('dn-color', 'Color junto al nombre del producto', pf.color)}</div></details>
+      ${wp ? `<details class="card"><summary><b>Fiado: productos que no paga ahora</b></summary><div class="stack" style="margin-top:8px"><p class="muted small-text">Marca lo que queda pendiente. El recibo mostrará «Pagado» y «Pendiente». Esto no se guarda en el historial: solo sirve para este recibo.</p>${r.snapshot.map((x, i) => lineTotal(x) === null ? '' : `<label class="switch"><span class="sw-text">${esc(nameOf(x.p))}<small>${fmt(x.n)} × ${fmt(x.price)} = ${fmt(lineTotal(x))}</small></span><input type="checkbox" class="dn-un" data-i="${i}"></label>`).join('')}</div></details>` : ''}
       <div style="text-align:center"><img id="dn-prev" alt="Vista previa del recibo" style="max-width:100%;max-height:220px;border:1px solid var(--border,#ddd);border-radius:8px"></div>
       <button type="button" class="btn" data-dn="img">Compartir recibo (imagen)</button>
       <button type="button" class="btn secondary" data-dn="txt">Compartir como texto</button>
       <button type="button" class="btn secondary" data-dn="file">Compartir archivo de texto (.txt)</button>
       <p class="muted small-text">La imagen se ve completa en WhatsApp. Tus opciones se recuerdan para el próximo recibo.</p></div>`;
     return UI.modal({
-      title: `${LABEL[r.t].name} registrada`, cls: 'center-dlg', html,
+      title: r.reprint ? 'Recibo' : `${LABEL[r.t].name} registrada`, cls: 'center-dlg', html,
       actions: [{ id: 'cancel', label: 'Cerrar', kind: 'ghost' }],
       onOpen(d) {
         const q = (s) => d.body.querySelector(s);
-        const cur = () => ({ compact: q('#dn-fmt [data-f=compact]').getAttribute('aria-pressed') === 'true', prices: q('#dn-prices') ? q('#dn-prices').checked : pf.prices, cats: q('#dn-cats').checked, subs: q('#dn-subs').checked, units: q('#dn-units').checked, date: q('#dn-date').checked, color: q('#dn-color').checked });
+        const cur = () => ({ compact: q('#dn-fmt [data-f=compact]').getAttribute('aria-pressed') === 'true', prices: q('#dn-prices') ? q('#dn-prices').checked : pf.prices, cats: q('#dn-cats').checked, subs: q('#dn-subs').checked, units: q('#dn-units').checked, date: q('#dn-date').checked, color: q('#dn-color').checked, unpaid: [...d.body.querySelectorAll('.dn-un:checked')].map((c) => Number(c.dataset.i)) });
         let url = null; let tk = 0;
         const preview = async () => {
           const my = ++tk;
           const o = cur();
-          q('#dn-subs').disabled = !o.cats;
-          Settings.set('receiptPrefs', o).catch(() => {});
+          Settings.set('receiptPrefs', Object.assign({}, o, { unpaid: undefined })).catch(() => {});
           try { const bl = await receiptImage(r, o); if (my !== tk) return; if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(bl); q('#dn-prev').src = url; } catch (_) { /* sin vista previa */ }
         };
         preview();
@@ -649,10 +856,10 @@
               const res = await shareBlob(await receiptImage(r, o), `${base}.png`, 'image/png', 'Recibo');
               if (res === 'downloaded') UI.toast('Se guardó la imagen en tu teléfono. Envíala desde WhatsApp › adjuntar › galería.');
             } else if (b.dataset.dn === 'file') {
-              const res = await shareBlob(new Blob([summaryText(r, o)], { type: 'text/plain' }), `${base}.txt`, 'text/plain', 'Recibo');
+              const res = await shareBlob(new Blob([summaryText(r, o, false)], { type: 'text/plain' }), `${base}.txt`, 'text/plain', 'Recibo');
               if (res === 'downloaded') UI.toast('Se guardó el archivo en tu teléfono.');
             } else {
-              const text = summaryText(r, o);
+              const text = summaryText(r, o, true);
               if (navigator.share) { try { await navigator.share({ text }); } catch (er) { if (!er || er.name !== 'AbortError') UI.toast('No se pudo abrir el menú de compartir.', 'error'); } }
               else { const ok = await UI.copyText(text); UI.toast(ok ? 'Resumen copiado. Pégalo en WhatsApp.' : 'No se pudo copiar el resumen.', ok ? 'ok' : 'error'); }
             }
@@ -673,12 +880,12 @@
     document.getElementById('mode-seg').addEventListener('click', (e) => {
       const b = e.target.closest('[data-mode]');
       if (!b) return;
-      if (b.dataset.mode === 'pedidos') openHeld(); else setMode(b.dataset.mode);
+      if (b.dataset.mode === 'pedidos') openHeld(); else if (b.dataset.mode === 'facturas') openInvoices(); else setMode(b.dataset.mode);
     });
     document.getElementById('cart-bar').addEventListener('click', (e) => { if (e.target.closest('[data-cb=open]')) open(mode); });
     renderModeSeg();
     renderBar();
   }
 
-  globalThis.Cart = { openHeld, init, reload, addToCart(t, id, n) { setQty(t, id, n); }, textImage, shareBlob, controlsHtml, handleClick, handleChange, setMode, refreshUI, open, get mode() { return mode; }, qty, count, total };
+  globalThis.Cart = { _test: { summaryText, receiptImage, showDone, groupTotals, totalsRows: (r, o) => totalsRows(r, o) }, openHeld, openInvoices, init, reload, addToCart(t, id, n) { setQty(t, id, n); }, textImage, shareBlob, controlsHtml, handleClick, handleChange, setMode, refreshUI, open, get mode() { return mode; }, qty, count, total };
 })();

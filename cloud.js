@@ -21,7 +21,8 @@
 
   const STATE_KEY = 'cloud';
   const STORES = ['products', 'categories', 'movements', 'photos', 'settings'];
-  const DATA_KINDS = ['category', 'product', 'movement', 'held'];
+  const DATA_KINDS = ['category', 'product', 'movement', 'held', 'setting'];
+  const CART_TYPES = ['salida', 'entrada', 'baja', 'apartar']; // carritos en curso: viajan como «setting» con id cart-<tipo>
   const POLL_MS = 15000;
   const TOUCH_MS = 1200;
   const HTTP_MS = 30000;
@@ -57,6 +58,15 @@
   const hashProd = (r) => h53(canon(omit(r, ['quantity', 'updatedAt', 'thumb', 'seedQty', 'deleted'])));
   const hashMov = (r) => h53(canon(omit(r, ['before', 'after', 'remote', 'pre', 'deleted'])));
   const hashHeld = (r) => h53(canon(omit(r, ['deleted'])));
+  /* Carrito en curso: sin opId (propio de cada teléfono); uno vacío siempre se ve igual. */
+  function cartRec(c) {
+    const items = Object.assign({}, (c && c.items) || {});
+    const empty = !Object.keys(items).length;
+    if (empty) return { empty: true };
+    const prices = {}; for (const id of Object.keys(items)) if (c.prices && c.prices[id] !== undefined) prices[id] = c.prices[id];
+    return { items, prices, party: String(c.party || ''), note: String(c.note || ''), reason: String(c.reason || ''), date: String(c.date || ''), heldId: typeof c.heldId === 'string' ? c.heldId : null };
+  }
+  const hashCart = (r) => h53(canon(r));
   const photoSig = (r) => `${r.updatedAt || 0}|${(r.blob && r.blob.size) || 0}|${r.type || ''}`;
   const key = (kind, id) => `${kind}|${id}`;
   const splitKey = (k) => { const i = k.indexOf('|'); return [k.slice(0, i), k.slice(i + 1)]; };
@@ -127,6 +137,7 @@
       movements: await R(S.movements.getAll()),
       photos: await R(S.photos.getAll()),
       held: (await R(S.settings.get('heldOrders'))) || null,
+      carts: (await R(S.settings.get('carts'))) || null,
     }));
   }
 
@@ -135,6 +146,8 @@
     for (const c of snap.categories) cur.set(key('category', c.id), { kind: 'category', id: c.id, hash: hashCat(c), rec: c });
     for (const p of snap.products) cur.set(key('product', p.id), { kind: 'product', id: p.id, hash: hashProd(p), rec: p });
     for (const m of snap.movements) cur.set(key('movement', m.id), { kind: 'movement', id: m.id, hash: hashMov(m), rec: m });
+    const cv = snap.carts && snap.carts.value && typeof snap.carts.value === 'object' ? snap.carts.value : {};
+    for (const t of CART_TYPES) { const rec = cartRec(cv[t]); cur.set(key('setting', `cart-${t}`), { kind: 'setting', id: `cart-${t}`, hash: hashCart(rec), rec }); }
     const list = snap.held && Array.isArray(snap.held.value) ? snap.held.value : [];
     for (const o of list) if (o && o.id) cur.set(key('held', o.id), { kind: 'held', id: o.id, hash: hashHeld(o), rec: o });
     for (const ph of snap.photos) cur.set(key('photo', ph.productId), { kind: 'photo', id: ph.productId, hash: photoSig(ph), rec: ph });
@@ -165,6 +178,8 @@
     }
 
     for (const [k, e] of cur) {
+      // Un carrito vacío que nunca se envió no es un cambio: así vincular un teléfono nuevo no borra el carrito de otro.
+      if (e.kind === 'setting' && e.rec.empty && !(k in st.hashes) && !st.dirty[k]) { st.hashes[k] = e.hash; changed = true; continue; }
       if (st.hashes[k] !== e.hash) {
         const d = st.dirty[k];
         if (!d || d.del || d.h !== e.hash) { st.dirty[k] = { at: stamp(), h: e.hash }; changed = true; }
@@ -200,7 +215,7 @@
     if (!st || !Object.keys(st.dirty).length) return 0;
     const snap = await readSnap();
     const cur = project(snap);
-    const orderOf = { category: 0, product: 1, held: 2, movement: 3, photo: 4 };
+    const orderOf = { category: 0, product: 1, held: 2, setting: 2, movement: 3, photo: 4 };
     const items = [];
     for (const k of Object.keys(st.dirty)) {
       const d = st.dirty[k];
@@ -232,6 +247,7 @@
       await rpc('almacen_push', { p_code: st.code, p_rows: batch.map((x) => x.row) });
       for (const x of batch) done(x.it);
       saveSoon();
+      renderBadge(); renderCard(); // el contador de pendientes baja en vivo
     };
 
     let batch = []; let bytes = 0; let sent = 0;
@@ -269,6 +285,7 @@
     const cats = rows.filter((r) => r.kind === 'category');
     const prods = rows.filter((r) => r.kind === 'product');
     const helds = rows.filter((r) => r.kind === 'held');
+    const cartRows = rows.filter((r) => r.kind === 'setting' && /^cart-/.test(r.id) && CART_TYPES.includes(r.id.slice(5)));
     const movs = st.pending.map((p) => p.row).concat(rows.filter((r) => r.kind === 'movement'));
     const pendingSeen = new Map(st.pending.map((p) => [p.row.id, p.t]));
 
@@ -337,6 +354,22 @@
           out.h[k] = hashHeld(rec); out.clearDirty.push(k); dirty = true; out.changed++;
         }
         if (dirty) await R(S.settings.put({ key: 'heldOrders', value: list }));
+      }
+
+      if (cartRows.length) {
+        const row = await R(S.settings.get('carts'));
+        const cv = row && row.value && typeof row.value === 'object' ? Object.assign({}, row.value) : {};
+        let cdirty = false;
+        for (const r of cartRows) {
+          const t = r.id.slice(5); const k = key('setting', r.id);
+          if (localWins(k, r.at)) continue;
+          const rec = omit(r.data, ['deleted']);
+          if (echo(k, hashCart(rec))) continue;
+          const keepOp = cv[t] && cv[t].opId;
+          cv[t] = rec.empty ? { items: {}, prices: {}, party: '', note: '', reason: '', date: '', heldId: null, opId: keepOp || DB.uuid() } : Object.assign({}, rec, { opId: keepOp || DB.uuid() });
+          out.h[k] = hashCart(rec); out.clearDirty.push(k); cdirty = true; out.changed++;
+        }
+        if (cdirty) await R(S.settings.put({ key: 'carts', value: cv }));
       }
 
       for (const r of movs) {

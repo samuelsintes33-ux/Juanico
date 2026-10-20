@@ -25,6 +25,7 @@
      opts: { showQty, showPrice, subtitle } */
   async function render(structure, opts) {
     const o = opts || {};
+    const colored = o.colors !== false;
     const measure = document.createElement('canvas').getContext('2d');
     const qW = o.showQty ? 250 : 0;
     const pW = o.showPrice ? 220 : 0;
@@ -37,7 +38,7 @@
       if (!cat || cat.id !== g.catId) { cat = { id: g.catId, name: g.catName, items: [] }; cats.push(cat); }
       if (g.subName) cat.items.push({ band: g.subName });
       for (const r of g.rows) {
-        measure.font = `600 ${NAME_FS}px ${FONT}`;
+        measure.font = `${colored ? 700 : 600} ${NAME_FS}px ${FONT}`;
         const nl = wrap(measure, r.name, nameW);
         measure.font = `${DETAIL_FS}px ${FONT}`;
         const dl = r.detail ? wrap(measure, r.detail, nameW).slice(0, 2) : [];
@@ -76,29 +77,32 @@
       cv.width = W; cv.height = pg.h + 20;
       const ctx = cv.getContext('2d');
       ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, cv.height);
-      ctx.fillStyle = '#0f766e'; ctx.fillRect(0, 0, W, 14);
+      /* Colores: categoría = encabezado verde azulado con letra blanca; subcategoría = franja índigo; producto = azul oscuro. */
+      if (colored) { ctx.fillStyle = '#0f766e'; ctx.fillRect(0, 0, W, HEAD_H - 4); ctx.fillStyle = '#115e59'; ctx.fillRect(0, HEAD_H - 4, W, 6); }
+      else { ctx.fillStyle = '#0f766e'; ctx.fillRect(0, 0, W, 14); }
       let y = 40;
       ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
-      ctx.fillStyle = '#0f172a'; ctx.font = `800 56px ${FONT}`;
+      ctx.fillStyle = colored ? '#ffffff' : '#0f172a'; ctx.font = `800 56px ${FONT}`;
       const title = total > 1 ? `${pg.cat.name} (${n}/${total})` : pg.cat.name;
       wrap(ctx, title, W - PAD * 2).slice(0, 2).forEach((ln, i) => { ctx.fillText(ln, PAD, y + 56 + i * 62); });
       y = 40 + 62 + 10;
-      ctx.fillStyle = '#475569'; ctx.font = `${DETAIL_FS}px ${FONT}`;
+      ctx.fillStyle = colored ? '#ccfbf1' : '#475569'; ctx.font = `${DETAIL_FS}px ${FONT}`;
       ctx.fillText(o.subtitle || '', PAD, y + 36);
       y = HEAD_H - 24;
       if (o.showQty || o.showPrice) {
-        ctx.fillStyle = '#64748b'; ctx.font = `700 26px ${FONT}`; ctx.textAlign = 'right';
+        ctx.fillStyle = colored ? '#ccfbf1' : '#64748b'; ctx.font = `700 26px ${FONT}`; ctx.textAlign = 'right';
         if (o.showPrice) ctx.fillText('PRECIO', W - PAD, y);
         if (o.showQty) ctx.fillText('EXISTENCIA', W - PAD - pW, y);
         ctx.textAlign = 'left';
       }
-      ctx.strokeStyle = '#0f766e'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(PAD, HEAD_H - 10); ctx.lineTo(W - PAD, HEAD_H - 10); ctx.stroke();
+      if (!colored) { ctx.strokeStyle = '#0f766e'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(PAD, HEAD_H - 10); ctx.lineTo(W - PAD, HEAD_H - 10); ctx.stroke(); }
       y = HEAD_H;
       let stripe = false;
       for (const it of pg.items) {
         if (it.band) {
-          ctx.fillStyle = '#d6f2ed'; ctx.fillRect(PAD - 14, y + 8, W - PAD * 2 + 28, BAND_H - 14);
-          ctx.fillStyle = '#0f4f49'; ctx.font = `800 34px ${FONT}`; ctx.textAlign = 'left';
+          ctx.fillStyle = colored ? '#e0e7ff' : '#d6f2ed'; ctx.fillRect(PAD - 14, y + 8, W - PAD * 2 + 28, BAND_H - 14);
+          if (colored) { ctx.fillStyle = '#4f46e5'; ctx.fillRect(PAD - 14, y + 8, 10, BAND_H - 14); }
+          ctx.fillStyle = colored ? '#312e81' : '#0f4f49'; ctx.font = `800 34px ${FONT}`; ctx.textAlign = 'left';
           ctx.fillText(it.band.toLocaleUpperCase('es'), PAD, y + 50);
           y += BAND_H; stripe = false; continue;
         }
@@ -106,14 +110,14 @@
         stripe = !stripe;
         ctx.textAlign = 'left';
         let ty = y + 13;
-        ctx.fillStyle = '#0f172a'; ctx.font = `600 ${NAME_FS}px ${FONT}`;
+        ctx.fillStyle = colored ? '#0c1f4a' : '#0f172a'; ctx.font = `${colored ? 700 : 600} ${NAME_FS}px ${FONT}`;
         it.nl.forEach((ln) => { ty += LINE; ctx.fillText(ln, PAD, ty - 12); });
         ctx.fillStyle = '#64748b'; ctx.font = `${DETAIL_FS}px ${FONT}`;
         it.dl.forEach((ln) => { ty += DLINE; ctx.fillText(ln, PAD, ty - 10); });
         ctx.textAlign = 'right'; ctx.fillStyle = '#0f172a'; ctx.font = `600 ${NAME_FS - 4}px ${FONT}`;
         const by = y + 13 + LINE - 12;
-        if (o.showPrice) { ctx.fillStyle = it.row.price ? '#0f172a' : '#94a3b8'; ctx.fillText(it.row.price || '—', W - PAD, by); }
-        if (o.showQty) { ctx.fillStyle = '#0f172a'; ctx.fillText(it.row.qty || '—', W - PAD - pW, by); }
+        if (o.showPrice) { ctx.fillStyle = it.row.price ? (colored ? '#047857' : '#0f172a') : '#94a3b8'; ctx.fillText(it.row.price || '—', W - PAD, by); }
+        if (o.showQty) { ctx.fillStyle = colored ? '#1d4ed8' : '#0f172a'; ctx.fillText(it.row.qty || '—', W - PAD - pW, by); }
         y += it.h;
       }
       ctx.textAlign = 'left'; ctx.fillStyle = '#94a3b8'; ctx.font = `${24}px ${FONT}`;

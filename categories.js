@@ -118,6 +118,54 @@
     });
   }
 
+  /* ---- «Misma línea»: todos los productos de la subcategoría comparten marca, presentación, capacidad, unidad y precio;
+     solo cambian el nombre y el color. line = null la desactiva. price (opcional) es el precio general de la subcategoría.
+     applyExisting: iguala también los productos que ya existen en ella. ---- */
+  function setLine(id, line, opts) {
+    const o = opts || {};
+    const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+    const clean = line ? { brand: t(line.brand, 60), presentation: t(line.presentation, 80), capacity: t(line.capacity, 60), unit: t(line.unit, 20) } : null;
+    const hasPrice = o.price !== undefined;
+    let value = null;
+    if (hasPrice) {
+      const p = Inventory.parseDecimal(o.price);
+      if (p.invalid || (!p.empty && (p.value < 0 || p.value > 1e9))) fail('Escribe un precio válido (por ejemplo 500 o 12,50).', 'price');
+      value = p.empty ? null : Inventory.round2(p.value);
+    }
+    return DB.tx(['categories', 'products'], 'readwrite', async (S) => {
+      const cat = await R(S.categories.get(id));
+      if (!cat || !cat.parentId) throw new AppError('NOT_FOUND', 'La subcategoría ya no existe.');
+      const now = Date.now();
+      if (clean) cat.line = clean; else delete cat.line;
+      if (hasPrice) cat.generalPrice = value;
+      cat.updatedAt = now;
+      await R(S.categories.put(cat));
+      let changed = 0;
+      if (clean && o.applyExisting) {
+        for (const pr of await R(S.products.getAll())) {
+          if (pr.archived || pr.subcategoryId !== id) continue;
+          const next = { brand: clean.brand, presentation: clean.presentation, capacity: clean.capacity, unit: clean.unit };
+          if (hasPrice && value !== null) next.price = value;
+          if (Object.keys(next).every((k) => (pr[k] === undefined || pr[k] === null ? '' : pr[k]) === next[k])) continue;
+          Object.assign(pr, next, { updatedAt: now });
+          await R(S.products.put(pr));
+          changed++;
+        }
+      }
+      return Object.assign(cat, { _changed: changed });
+    });
+  }
+
+  /* Valores más repetidos entre los productos de una subcategoría (para proponerlos al activar «misma línea»). */
+  function suggestLine(products, subId) {
+    const mode = (key) => {
+      const m = new Map();
+      for (const p of products) if (!p.archived && p.subcategoryId === subId && p[key]) m.set(p[key], (m.get(p[key]) || 0) + 1);
+      return [...m.entries()].sort((a, b) => b[1] - a[1])[0] ? [...m.entries()].sort((a, b) => b[1] - a[1])[0][0] : '';
+    };
+    return { brand: mode('brand'), presentation: mode('presentation'), capacity: mode('capacity'), unit: mode('unit') };
+  }
+
   /* Elimina una categoría o subcategoría SIN borrar nunca productos.
      Si tiene productos hay que indicar un destino: opts.target = { categoryId|null, subcategoryId|null }. */
   function remove(id, opts) {
@@ -320,6 +368,93 @@
     });
   }
 
+  /* Activar / editar «misma línea» de una subcategoría. */
+  async function lineDialog(cat) {
+    const st = App.state;
+    const cur = cat.line || suggestLine(st.products, cat.id);
+    const uniq = (key) => [...new Set(st.products.map((x) => x[key]).filter(Boolean))].sort((a, b) => Inventory.collator.compare(a, b));
+    const nExisting = st.products.filter((p) => !p.archived && p.subcategoryId === cat.id).length;
+    const html = `<div class="stack">
+      <p class="muted">En una subcategoría «de la misma línea» todos los productos comparten marca, presentación, capacidad, unidad y precio. Solo cambia el <b>nombre y el color</b>. Así, cuando llegue un color nuevo solo escribes eso.</p>
+      <label class="switch"><span class="sw-text">Todos los productos de «${esc(cat.name)}» son de la misma línea</span><input type="checkbox" id="ln-on" ${cat.line ? 'checked' : ''}></label>
+      <div id="ln-fields" class="stack">
+        <div class="row2"><label class="field"><span>Marca</span><input id="ln-brand" maxlength="60" list="dl-ln-b" value="${esc(cur.brand)}"></label>
+          <label class="field"><span>Presentación</span><input id="ln-pres" maxlength="80" list="dl-ln-p" value="${esc(cur.presentation)}" placeholder="Ej. Tubo"></label></div>
+        <div class="row2"><label class="field"><span>Capacidad / contenido</span><input id="ln-cap" maxlength="60" list="dl-ln-c" value="${esc(cur.capacity)}" placeholder="Ej. 60 ml"></label>
+          <label class="field"><span>Unidad</span><input id="ln-unit" maxlength="20" value="${esc(cur.unit)}" placeholder="Ej. tubos"></label></div>
+        <label class="field"><span>Precio (${esc(st.settings.currency)})</span><input id="ln-price" inputmode="decimal" value="${cat.generalPrice === null || cat.generalPrice === undefined ? '' : esc(Inventory.fmtNum(cat.generalPrice))}" placeholder="Sin precio"><span class="hint">Es el precio general de la subcategoría: lo usan todos los productos que no tengan un precio propio.</span></label>
+        ${nExisting ? `<label class="switch"><span class="sw-text">Igualar también los ${nExisting} productos que ya hay<small>Les pone esta marca, presentación, capacidad, unidad y precio. Nombre, color y existencias no se tocan.</small></span><input type="checkbox" id="ln-apply"></label>` : ''}
+      </div>
+      <datalist id="dl-ln-b">${uniq('brand').map((x) => `<option value="${esc(x)}">`).join('')}</datalist><datalist id="dl-ln-p">${uniq('presentation').map((x) => `<option value="${esc(x)}">`).join('')}</datalist><datalist id="dl-ln-c">${uniq('capacity').map((x) => `<option value="${esc(x)}">`).join('')}</datalist>
+      <div class="field-error" id="ln-err" role="alert"></div></div>`;
+    return UI.modal({
+      title: `Misma línea — ${cat.name}`, cls: 'sheet', html,
+      actions: [{ id: 'cancel', label: 'Cancelar', kind: 'ghost' }, { id: 'ok', label: 'Guardar', kind: 'primary' }],
+      onOpen(d) {
+        const sync = () => { d.body.querySelector('#ln-fields').hidden = !d.body.querySelector('#ln-on').checked; };
+        d.body.querySelector('#ln-on').addEventListener('change', sync); sync();
+      },
+      async onAction(id, body) {
+        if (id !== 'ok') return;
+        const q = (s) => body.querySelector(s);
+        try {
+          if (!q('#ln-on').checked) { await setLine(cat.id, null); UI.toast('Subcategoría sin «misma línea»: los productos ya creados no cambian.', 'ok'); }
+          else {
+            const r = await setLine(cat.id, { brand: q('#ln-brand').value, presentation: q('#ln-pres').value, capacity: q('#ln-cap').value, unit: q('#ln-unit').value },
+              { price: q('#ln-price').value, applyExisting: !!(q('#ln-apply') && q('#ln-apply').checked) });
+            UI.toast(r._changed ? `Línea guardada. ${r._changed} producto${r._changed === 1 ? '' : 's'} igualado${r._changed === 1 ? '' : 's'}.` : 'Línea guardada.', 'ok');
+          }
+          await App.refresh();
+        } catch (e) { q('#ln-err').textContent = DB.friendlyError(e); return false; }
+      },
+    });
+  }
+
+  /* Alta rápida de productos de una subcategoría «de la misma línea»: solo nombre y color. */
+  function quickNew(sub) {
+    const st = App.state;
+    const line = sub.line;
+    if (!line) return lineDialog(sub);
+    const top = st.catById.get(sub.parentId);
+    const sum = [line.brand, line.presentation, line.capacity].filter(Boolean).join(' · ');
+    const html = `<div class="stack">
+      <div class="notice info">Línea «${esc(sub.name)}»${sum ? `: ${esc(sum)}` : ''}${sub.generalPrice !== null && sub.generalPrice !== undefined ? ` · ${esc(money(sub.generalPrice))}` : ''}. Se copia sola.</div>
+      <label class="field"><span>Nombre *</span><input id="qn-name" maxlength="120" autocomplete="off" value="${esc(sub.name)} " placeholder="Ej. ${esc(sub.name)} 7.1"></label>
+      <label class="field"><span>Color</span><input id="qn-color" maxlength="60" autocomplete="off" placeholder="Ej. Rubio ceniza"></label>
+      <label class="field"><span>Cantidad inicial (opcional)</span><input id="qn-qty" inputmode="decimal" autocomplete="off" placeholder="Sin registrar"><span class="hint">Déjala vacía si aún no la sabes: vacío no es 0.</span></label>
+      <div class="field-error" id="qn-err" role="alert"></div><div class="muted small-text" id="qn-done"></div></div>`;
+    let made = 0;
+    return UI.modal({
+      title: `Nuevo en ${sub.name}`, cls: 'sheet', html,
+      actions: [{ id: 'cancel', label: 'Cerrar', kind: 'ghost' }, { id: 'more', label: 'Crear y añadir otro', kind: 'secondary' }, { id: 'ok', label: 'Crear', kind: 'primary' }],
+      onOpen(d) { setTimeout(() => { const i = d.body.querySelector('#qn-name'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); }, 80); },
+      async onAction(id, body) {
+        if (id !== 'ok' && id !== 'more') return;
+        const q = (s) => body.querySelector(s);
+        q('#qn-err').textContent = '';
+        try {
+          const name = q('#qn-name').value.trim();
+          if (!name || Inventory.norm(name) === Inventory.norm(sub.name)) { q('#qn-err').textContent = 'Escribe el nombre completo del producto (por ejemplo «' + sub.name + ' 7.1»).'; return false; }
+          const dup = st.products.find((p) => p.subcategoryId === sub.id && Inventory.norm(p.name) === Inventory.norm(name));
+          if (dup) { q('#qn-err').textContent = `Ya existe «${dup.name}» en esta subcategoría.`; return false; }
+          const r = await Inventory.createProduct({
+            name, color: q('#qn-color').value, brand: line.brand, presentation: line.presentation, capacity: line.capacity, unit: line.unit,
+            categoryId: top ? top.id : null, subcategoryId: sub.id, price: null, quantity: q('#qn-qty').value, quantityStatus: 'confirmed',
+          });
+          made++;
+          await App.refresh();
+          if (id === 'more') {
+            q('#qn-name').value = `${sub.name} `; q('#qn-color').value = ''; q('#qn-qty').value = '';
+            q('#qn-done').textContent = `✔ Creado «${r.product.name}». Llevas ${made} en esta sesión.`;
+            q('#qn-name').focus();
+            return false;
+          }
+          UI.toast(`Creado «${r.product.name}».`, 'ok');
+        } catch (e) { q('#qn-err').textContent = DB.friendlyError(e); return false; }
+      },
+    });
+  }
+
   function openManager() {
     const st = App.state;
     const d = UI.dialog({ title: 'Categorías y precios', cls: 'sheet', html: '' });
@@ -329,7 +464,7 @@
       const n = productCount(st.products, c);
       const subs = isSub ? 0 : childrenOf(st.categories, c.id).length;
       const price = c.generalPrice !== null && c.generalPrice !== undefined ? ` · precio general ${esc(money(c.generalPrice))}` : '';
-      const info = `${n} producto${n === 1 ? '' : 's'}${subs ? ` · ${subs} subcategoría${subs === 1 ? '' : 's'}` : ''}${price}`;
+      const info = `${n} producto${n === 1 ? '' : 's'}${subs ? ` · ${subs} subcategoría${subs === 1 ? '' : 's'}` : ''}${price}${c.line ? ' · misma línea' : ''}`;
       return `<div class="cat-row${isSub ? ' sub' : ''}" data-id="${c.id}">
         <div class="cat-main"><b>${esc(c.name)}</b><span class="muted">${info}</span></div>
         <div class="cat-ctl">
@@ -356,18 +491,26 @@
     };
 
     const addCategory = guard(async (parent) => {
+      let made = null;
       const name = await UI.prompt({
         title: parent ? `Nueva subcategoría en «${parent.name}»` : 'Nueva categoría',
         label: 'Nombre', placeholder: parent ? 'Ej. Stereo' : 'Ej. Tintes', okLabel: 'Crear', maxlength: NAME_MAX,
-        submit: (v) => create(v, parent ? parent.id : null),
+        submit: async (v) => { made = await create(v, parent ? parent.id : null); },
       });
-      if (name !== null) await refresh();
+      if (name !== null) {
+        await refresh();
+        if (parent && made) {
+          const same = await UI.confirm({ title: '¿Misma línea?', message: `¿Todos los productos de «${made.name}» serán de la misma línea (misma marca, presentación, capacidad y precio, y solo cambian nombre y color)? Así podrás crear productos nuevos escribiendo solo nombre y color. Se puede cambiar después.`, okLabel: 'Sí, misma línea', cancelLabel: 'No' });
+          if (same) { await lineDialog(st.catById.get(made.id) || made); await refresh(); }
+        }
+      }
     });
 
     const openMenu = guard(async (cat) => {
       const isSub = !!cat.parentId;
       const items = [{ id: 'view', label: 'Ver sus productos' }, { id: 'rename', label: 'Cambiar nombre' }, { id: 'price', label: 'Precio general' }];
       if (!isSub) items.push({ id: 'addsub', label: 'Añadir subcategoría' });
+      if (isSub) { if (cat.line) items.push({ id: 'quick', label: 'Nuevo producto de esta línea (nombre y color)' }); items.push({ id: 'line', label: cat.line ? 'Editar «misma línea»' : 'Activar «misma línea» (solo cambia nombre y color)' }); }
       items.push({ id: 'moveall', label: 'Mover todos sus productos a…' });
       items.push({ id: 'delete', label: isSub ? 'Eliminar subcategoría' : 'Eliminar categoría', danger: true });
       const choice = await UI.actionSheet(cat.name, items);
@@ -378,6 +521,12 @@
       } else if (choice === 'rename') {
         const v = await UI.prompt({ title: 'Cambiar nombre', label: 'Nombre', value: cat.name, okLabel: 'Guardar', maxlength: NAME_MAX, submit: (x) => rename(cat.id, x) });
         if (v !== null) { UI.toast('Nombre actualizado. Productos y galería ya lo reflejan.', 'ok'); await refresh(); }
+      } else if (choice === 'line') {
+        await lineDialog(cat);
+        await refresh();
+      } else if (choice === 'quick') {
+        d.close();
+        await quickNew(cat);
       } else if (choice === 'price') {
         await priceDialog(cat);
         await refresh();
@@ -550,6 +699,6 @@
     NAME_MAX, sortCategories, rootsOf, childrenOf,
     create, rename, move, setGeneralPrice, remove, moveAllProducts,
     productCount, resolvePrice, pathNames, pathText,
-    askTarget, openManager, openPriceGroups, priceGroups,
+    askTarget, openManager, openPriceGroups, priceGroups, setLine, suggestLine, lineDialog, quickNew,
   };
 })();

@@ -19,7 +19,7 @@
     includeUnknownQty: true, unknownQtyLabel: 'Sin cantidad registrada',
     includeNoPrice: true, noPriceLabel: 'Sin precio',
     excludeZero: false, stripPrefix: true,
-    includeEstimated: true, includeColor: false,
+    includeEstimated: true, includeColor: false, colorImages: true,
   };
 
   /* Quita del nombre el texto de su subcategoría ("Stereo 7.1" → "7.1" bajo el título STEREO). */
@@ -238,6 +238,7 @@
         <label class="switch"><span class="sw-text">No incluir productos agotados (cantidad 0)</span><input type="checkbox" id="l-zero"></label>
         <label class="switch"><span class="sw-text">Mostrar el color junto al nombre<small>Solo si el producto tiene color y no aparece ya en el nombre.</small></span><input type="checkbox" id="l-color"></label>
         <div id="l-est-opts"><label class="switch"><span class="sw-text">Mostrar cantidades aproximadas<small>Se escriben como «aprox.». Si lo desactivas, esos productos se tratan como sin cantidad registrada.</small></span><input type="checkbox" id="l-est"></label></div>
+        <label class="switch"><span class="sw-text">Imágenes a color<small>Categorías, subcategorías y productos en colores distintos para que se distingan de un vistazo. Si lo desactivas, salen en blanco y negro.</small></span><input type="checkbox" id="l-colorimg"></label>
         <label class="switch"><span class="sw-text">Acortar nombres<small>Quita del nombre el texto de su subcategoría: «Stereo 7.1» queda «7.1» bajo STEREO.</small></span><input type="checkbox" id="l-strip"></label>
         <div class="section-title">Vista previa</div>
         <div id="l-count" class="muted small-text"></div>
@@ -256,6 +257,7 @@
     $('#l-strip').checked = prefs.stripPrefix;
     $('#l-color').checked = prefs.includeColor;
     $('#l-est').checked = prefs.includeEstimated;
+    $('#l-colorimg').checked = prefs.colorImages !== false;
 
     const currentFormat = () => Number((d.body.querySelector('input[name=l-format]:checked') || {}).value) || 1;
 
@@ -266,7 +268,7 @@
       includeUnknownQty: $('#l-inc-qty').checked, unknownQtyLabel: $('#l-qty-label').value.trim() || 'Sin cantidad registrada',
       includeNoPrice: $('#l-inc-price').checked, noPriceLabel: $('#l-price-label').value.trim() || 'Sin precio',
       excludeZero: $('#l-zero').checked, stripPrefix: $('#l-strip').checked,
-      includeColor: $('#l-color').checked, includeEstimated: $('#l-est').checked,
+      includeColor: $('#l-color').checked, includeEstimated: $('#l-est').checked, colorImages: $('#l-colorimg').checked,
       currency: st.settings.currency,
     });
 
@@ -318,7 +320,7 @@
         Settings.set('listPrefs', {
           format: o.format, order: o.order, includeUnknownQty: o.includeUnknownQty, unknownQtyLabel: o.unknownQtyLabel,
           includeNoPrice: o.includeNoPrice, noPriceLabel: o.noPriceLabel, excludeZero: o.excludeZero, stripPrefix: o.stripPrefix,
-          includeColor: o.includeColor, includeEstimated: o.includeEstimated,
+          includeColor: o.includeColor, includeEstimated: o.includeEstimated, colorImages: o.colorImages,
         }).catch(() => {});
       }, 400);
     };
@@ -344,7 +346,7 @@
             const r = generate(options(), st.products, st.catById);
             UI.toast('Creando imágenes…');
             const imgs = await ShareImg.render(r.structure, {
-              showQty: r.wantsQty, showPrice: r.wantsPrice,
+              showQty: r.wantsQty, showPrice: r.wantsPrice, colors: $('#l-colorimg').checked,
               subtitle: [$('#l-title').value.trim(), new Date().toLocaleDateString('es', { dateStyle: 'long' })].filter(Boolean).join(' · '),
             });
             const res = await ShareImg.share(imgs, 'Listado');

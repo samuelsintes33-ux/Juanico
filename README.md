@@ -77,3 +77,12 @@ Al terminar una salida (o facturar un pedido apartado) el recibo se puede elegir
 - Categorías, productos, precios y pedidos apartados: gana el cambio más reciente. Las fotos viajan aparte.
 - Unirse a la nube **reemplaza** los datos del teléfono (antes descarga una copia automática). Restaurar una copia de seguridad desvincula el teléfono para no pisar la nube. Restablecer la aplicación nunca borra la nube.
 - Nota: el plan gratuito de Supabase pausa el proyecto tras 7 días sin uso; se reactiva desde el panel de Supabase.
+
+## v1.7.0
+- **Facturas**: botón «Facturas» junto a «Pedidos». Historial buscable (cliente, producto, fecha), aparte de Movimientos. «Corregir pedido» devuelve la factura a un apartado editable (la mercancía sigue reservada, sin contar dos veces); al guardar se ofrece volver a facturar.
+- **Misma línea** (subcategorías): precio, envase y contenido compartidos; solo cambian nombre y color. Alta rápida «+ Nuevo en …».
+- **Recibo**: nombres más destacados, totales solo por subcategoría, aviso de productos sin precio, `*negrita*` en el texto compartido.
+- **Imágenes de listas** a color (categoría, subcategoría y producto en colores distintos); se desactiva con «Imágenes a color».
+- **Fiado (solo en el recibo)**: en el recibo, sección «Fiado», marcas los productos que el cliente no paga ahora; el recibo (imagen y texto) añade «Pagado» y «Pendiente». No se guarda en el historial. Si no marcas nada, el recibo queda igual.
+- **Carritos en curso sincronizados**: el carrito de cada modo (Vender, Entrada, Baja, Apartar) viaja entre teléfonos. Si dejas uno a medias, el otro teléfono lo ve y puede seguir. Las existencias no se tocan hasta registrar. (Usa el tipo «setting» del servidor; no requiere cambios en Supabase.)
+- **Arreglo**: al editar un pedido apartado ya no sale «solo hay 0 / discrepancia»; se cuenta lo que el propio pedido tenía reservado.

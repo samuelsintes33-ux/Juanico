@@ -728,6 +728,7 @@
         m.note = m.type === 'salida' ? 'Pedido facturado' : m.note;
         await R(S.movements.put(m));
       }
+      if (order.reopened && order.invoicedAt && !order.firstInvoicedAt) order.firstInvoicedAt = order.invoicedAt;
       Object.assign(order, { status: 'facturado', invoicedAt: Date.now(), prices: fp, updatedAt: Date.now() });
       await R(S.settings.put({ key: 'heldOrders', value: list }));
       return order;
@@ -763,6 +764,47 @@
     });
   }
 
+  /* Corrección de una factura: el pedido vuelve a «apartado» (sus productos siguen descontados, es decir,
+     «reservados» para ese cliente) para poder editarlo y facturarlo de nuevo. No se toca ninguna existencia:
+     así nunca se cuenta dos veces. Sirve para facturas hechas desde el carrito y para pedidos ya facturados. */
+  function reopenInvoice(orderId) {
+    return DB.tx(['movements', 'settings'], 'readwrite', async (S) => {
+      const row = await R(S.settings.get('heldOrders'));
+      const list = Array.isArray(row && row.value) ? row.value.slice() : [];
+      let order = list.find((o) => o.id === orderId);
+      const all = (await R(S.movements.getAll())).filter((m) => m.orderId === orderId || m.heldId === orderId);
+      const now = Date.now();
+      if (order) {
+        if (order.status !== 'facturado') throw new AppError('HELD_STATE', order.status === 'apartado' ? 'Este pedido ya está abierto para editar (míralo en «Pedidos»).' : 'Este pedido fue cancelado y no se puede corregir.');
+        for (const m of all) { if (m.discrepancy) continue; m.held = true; m.heldId = orderId; await R(S.movements.put(m)); }
+        Object.assign(order, { status: 'apartado', reopened: (order.reopened || 0) + 1, updatedAt: now });
+        await R(S.settings.put({ key: 'heldOrders', value: list }));
+        return { order, skipped: all.filter((m) => m.discrepancy).length };
+      }
+      const sal = all.filter((m) => m.type === 'salida' && !m.held && !m.heldId);
+      const used = sal.filter((m) => !m.discrepancy);
+      if (!sal.length) throw new AppError('NOT_FOUND', 'No se encontró esa factura.');
+      if (!used.length) throw new AppError('VALIDATION', 'Esta factura solo tiene productos con discrepancia (no descontaron existencias); no hay nada que devolver.');
+      const items = {}; const prices = {};
+      for (const m of used) {
+        items[m.productId] = round6((items[m.productId] || 0) + m.quantity);
+        if (typeof m.price === 'number') prices[m.productId] = m.price;
+        m.held = true; m.heldId = orderId;
+        await R(S.movements.put(m));
+      }
+      const first = used.slice().sort((a, b) => a.createdAt - b.createdAt)[0];
+      const noteRaw = String(first.note || '');
+      order = {
+        id: orderId, num: list.reduce((a, o) => Math.max(a, o.num || 0), 0) + 1, createdAt: first.createdAt,
+        party: first.party || '', note: /^Pedido (facturado|apartado)/.test(noteRaw) ? '' : noteRaw,
+        items, prices, status: 'apartado', reopened: 1, invoicedAt: first.createdAt, updatedAt: now,
+      };
+      list.push(order);
+      await R(S.settings.put({ key: 'heldOrders', value: list }));
+      return { order, skipped: sal.length - used.length };
+    });
+  }
+
   /* Pone el mismo precio a varios productos a la vez (una sola transacción). raw vacío = quitar precio. */
   function setPrices(ids, raw) {
     const pr = parseDecimal(raw);
@@ -788,7 +830,7 @@
   }
 
   globalThis.Inventory = {
-    saveHeldOrder, invoiceHeldOrder, cancelHeldOrder,
+    saveHeldOrder, invoiceHeldOrder, cancelHeldOrder, reopenInvoice,
     setPrices,
     MOVEMENT_TYPES, BAJA_REASONS, LIMITS,
     norm, fmtNum, fmtSigned, unitText, qtyText, parseDecimal, round2, round6, nextTs, collator,

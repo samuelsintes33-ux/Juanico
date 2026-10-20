@@ -6,7 +6,7 @@
   const esc = (s) => UI.esc(s);
 
   const APP_ID = 'almacen-inventario';
-  const APP_VERSION = '1.6.0';
+  const APP_VERSION = '1.7.0';
   const BACKUP_SCHEMA = 2; // versión del formato de copia (coincide con la versión de la base de datos)
   const LOCAL_ONLY_KEYS = ['lastBackupAt', 'syncState', 'carts', 'cloud']; // propios de cada teléfono: nunca viajan en copias
 
@@ -166,6 +166,10 @@
         order: isNum(c.order) ? c.order : 0, generalPrice: isNum(c.generalPrice) ? c.generalPrice : null,
         createdAt: isNum(c.createdAt) ? c.createdAt : Date.now(), updatedAt: isNum(c.updatedAt) ? c.updatedAt : Date.now(),
       });
+      if (c.line && typeof c.line === 'object' && c.parentId) {
+        const L = c.line; const t = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+        clean.categories[clean.categories.length - 1].line = { brand: t(L.brand, 60), presentation: t(L.presentation, 80), capacity: t(L.capacity, 60), unit: t(L.unit, 20) };
+      }
     }
     const catById = new Map(clean.categories.map((c) => [c.id, c]));
     for (const c of clean.categories) {
