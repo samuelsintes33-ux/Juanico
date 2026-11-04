@@ -257,6 +257,33 @@
     }
   }
 
+  /* Cambia los mismos datos en varios productos a la vez (nunca el nombre ni el color).
+     changes: { brand, presentation, capacity, unit, price, notes, category:{categoryId,subcategoryId} } — solo las claves presentes. */
+  async function bulkUpdate(ids, changes) {
+    const keys = ['brand', 'presentation', 'capacity', 'unit', 'price', 'notes'].filter((k) => k in changes);
+    const moveCat = changes.category && changes.category.categoryId !== undefined;
+    if (!ids.length) throw new AppError('VALIDATION', 'No hay productos elegidos.');
+    if (!keys.length && !moveCat) throw new AppError('VALIDATION', 'No marcaste ningún dato para cambiar.');
+    return DB.tx(['products', 'categories'], 'readwrite', async (S) => {
+      let n = 0; const now = Date.now();
+      if (moveCat) await checkCategoryRefs(S, changes.category.categoryId || null, changes.category.subcategoryId || null);
+      for (const id of ids) {
+        const p = await R(S.products.get(id));
+        if (!p) continue;
+        const input = { name: p.name, brand: p.brand, code: p.code, unit: p.unit, color: p.color, presentation: p.presentation, capacity: p.capacity, fields: p.fields, notes: p.notes, price: p.price, categoryId: p.categoryId, subcategoryId: p.subcategoryId };
+        for (const k of keys) input[k] = changes[k];
+        if (moveCat) { input.categoryId = changes.category.categoryId || null; input.subcategoryId = changes.category.subcategoryId || null; }
+        const c = validateProductInput(input, false);
+        for (const k of keys) p[k] = c[k];
+        if (moveCat) { p.categoryId = c.categoryId; p.subcategoryId = c.categoryId ? c.subcategoryId : null; }
+        p.updatedAt = now;
+        await R(S.products.put(p));
+        n++;
+      }
+      return { changed: n };
+    });
+  }
+
   function setPhoto(id, photoChange) {
     return DB.tx(['products', 'photos'], 'readwrite', async (S) => {
       const p = await R(S.products.get(id));
@@ -834,7 +861,7 @@
     setPrices,
     MOVEMENT_TYPES, BAJA_REASONS, LIMITS,
     norm, fmtNum, fmtSigned, unitText, qtyText, parseDecimal, round2, round6, nextTs, collator,
-    validateProductInput, createProduct, updateProduct, setPhoto, setArchived,
+    validateProductInput, createProduct, updateProduct, bulkUpdate, setPhoto, setArchived,
     deleteProduct, duplicateProduct, moveProducts, countMovements,
     registerMovement, registerBatch, resolveDiscrepancy, pendingDiscrepancies, summarizeBajas, updateMovementNote, listMovements,
     filterProducts, findSimilar,

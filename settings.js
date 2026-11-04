@@ -6,7 +6,7 @@
   const esc = (s) => UI.esc(s);
 
   const APP_ID = 'almacen-inventario';
-  const APP_VERSION = '1.7.0';
+  const APP_VERSION = '1.8.0';
   const BACKUP_SCHEMA = 2; // versión del formato de copia (coincide con la versión de la base de datos)
   const LOCAL_ONLY_KEYS = ['lastBackupAt', 'syncState', 'carts', 'cloud']; // propios de cada teléfono: nunca viajan en copias
 

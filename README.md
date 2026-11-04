@@ -86,3 +86,9 @@ Al terminar una salida (o facturar un pedido apartado) el recibo se puede elegir
 - **Fiado (solo en el recibo)**: en el recibo, sección «Fiado», marcas los productos que el cliente no paga ahora; el recibo (imagen y texto) añade «Pagado» y «Pendiente». No se guarda en el historial. Si no marcas nada, el recibo queda igual.
 - **Carritos en curso sincronizados**: el carrito de cada modo (Vender, Entrada, Baja, Apartar) viaja entre teléfonos. Si dejas uno a medias, el otro teléfono lo ve y puede seguir. Las existencias no se tocan hasta registrar. (Usa el tipo «setting» del servidor; no requiere cambios en Supabase.)
 - **Arreglo**: al editar un pedido apartado ya no sale «solo hay 0 / discrepancia»; se cuenta lo que el propio pedido tenía reservado.
+
+## v1.8.0
+- **Imágenes de listados**: una subcategoría grande (Stereo, Oggy…) va sola en sus imágenes, repartida en partes parejas; las subcategorías pequeñas se juntan; las categorías pequeñas comparten imagen (con su franja de categoría). Ya se podía listar solo una subcategoría («Una subcategoría» en el generador).
+- **Seleccionar varios productos**: botón «Seleccionar varios» o mantener presionado un producto. Se cambian a la vez precio, existencia (como ajuste en el historial), presentación, capacidad, unidad, marca, notas y categoría/subcategoría. Nunca nombre ni color.
+- Datos: Stereo unificado (sobre / sobres / 50 ml) y «misma línea» activada en Stereo, Bibracare e Inexus (hecho en la nube; llega solo a los teléfonos).
+- Dentro de una subcategoría, el botón «Compartir solo «Stereo»» genera el listado (texto e imágenes) solo de esa subcategoría; «Compartir toda …» manda la categoría completa.

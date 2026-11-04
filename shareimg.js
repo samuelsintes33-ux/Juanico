@@ -31,48 +31,81 @@
     const pW = o.showPrice ? 220 : 0;
     const nameW = W - PAD * 2 - qW - pW - (qW || pW ? 20 : 0);
 
-    // 1) Agrupar por categoría y medir cada fila
+    // 1) Agrupar por categoría (y dentro, por subcategoría) y medir cada fila
+    const HEAD_H = 190, FOOT_H = 70, BAND_H = 70, CATBAND_H = 74;
     const cats = [];
     for (const g of structure) {
       let cat = cats[cats.length - 1];
-      if (!cat || cat.id !== g.catId) { cat = { id: g.catId, name: g.catName, items: [] }; cats.push(cat); }
-      if (g.subName) cat.items.push({ band: g.subName });
+      if (!cat || cat.id !== g.catId) { cat = { id: g.catId, name: g.catName, blocks: [], h: 0 }; cats.push(cat); }
+      const blk = { band: g.subName || '', items: [], h: g.subName ? BAND_H : 0 };
       for (const r of g.rows) {
         measure.font = `${colored ? 700 : 600} ${NAME_FS}px ${FONT}`;
         const nl = wrap(measure, r.name, nameW);
         measure.font = `${DETAIL_FS}px ${FONT}`;
         const dl = r.detail ? wrap(measure, r.detail, nameW).slice(0, 2) : [];
-        cat.items.push({ row: r, nl, dl, h: nl.length * LINE + dl.length * DLINE + 26 });
+        const it = { row: r, nl, dl, h: nl.length * LINE + dl.length * DLINE + 26 };
+        blk.items.push(it); blk.h += it.h;
       }
+      cat.blocks.push(blk); cat.h += blk.h;
     }
 
-    // 2) Repartir en páginas por altura
-    const HEAD_H = 190, FOOT_H = 70, BAND_H = 70;
+    /* 2) Repartir en imágenes:
+       - categorías pequeñas se juntan en una misma imagen (con su franja de categoría);
+       - en una categoría grande, cada subcategoría grande va sola (nunca dos marcas grandes seguidas);
+         las subcategorías pequeñas se juntan entre sí. */
+    const SMALL = Math.round(MAX_H * 0.62), LARGE = Math.round(MAX_H * 0.4);
     const pages = [];
-    for (const cat of cats) {
-      let cur = null;
-      let lastBand = null;
-      const open = () => { cur = { cat, items: [], h: HEAD_H + FOOT_H }; pages.push(cur); };
-      open();
-      for (const it of cat.items) {
-        if (it.band) { lastBand = it.band; continue; }
-        const needBand = lastBand && !cur.items.some((x) => x.band === lastBand);
-        const need = it.h + (needBand ? BAND_H : 0);
-        if (cur.h + need > MAX_H && cur.items.length) { open(); }
-        if (lastBand && !cur.items.some((x) => x.band === lastBand)) { cur.items.push({ band: lastBand }); cur.h += BAND_H; }
-        cur.items.push(it); cur.h += it.h;
+    let cur = null;
+    const open = (cat, small) => { cur = { cats: [cat], items: [], h: HEAD_H + FOOT_H, small, bands: new Set() }; pages.push(cur); return cur; };
+    const addBlock = (cat, blk, rows) => {
+      if (blk.band && !cur.bands.has(cat.id + '|' + blk.band)) { cur.items.push({ band: blk.band }); cur.bands.add(cat.id + '|' + blk.band); cur.h += BAND_H; }
+      for (const it of rows) { cur.items.push(it); cur.h += it.h; }
+    };
+    const addRowsSplit = (cat, blk) => {
+      // reparte las filas en imágenes parejas (no una llena y otra con 3 productos)
+      const room = MAX_H - HEAD_H - FOOT_H - BAND_H;
+      const sum = blk.items.reduce((a, x) => a + x.h, 0);
+      const n = Math.max(1, Math.ceil(sum / room));
+      const target = sum / n; const maxRow = Math.max(...blk.items.map((x) => x.h));
+      let acc = 0;
+      for (const it of blk.items) {
+        const over = acc + it.h > target + maxRow * 0.5 || cur.h + it.h > MAX_H;
+        if (over && acc > 0) { open(cat, false); acc = 0; }
+        addBlock(cat, blk, [it]); acc += it.h;
       }
+    };
+    for (const cat of cats) {
+      if (cat.h <= SMALL) {
+        if (!(cur && cur.small && cur.h + cat.h + CATBAND_H * (cur.cats.length === 1 ? 2 : 1) <= MAX_H)) open(cat, true);
+        else cur.cats.push(cat);
+        cur.items.push({ catband: cat.name }); cur.h += CATBAND_H;
+        for (const blk of cat.blocks) addBlock(cat, blk, blk.items);
+        continue;
+      }
+      cur = null;
+      for (const blk of cat.blocks) {
+        if (blk.h > LARGE) { open(cat, false); addRowsSplit(cat, blk); cur = null; continue; }
+        if (!(cur && !cur.small && cur.cats[0] === cat && cur.h + blk.h <= MAX_H)) open(cat, false);
+        addBlock(cat, blk, blk.items);
+      }
+      cur = null;
+    }
+    for (const pg of pages) { // una sola categoría: no hace falta su franja
+      if (pg.cats.length === 1) { const i = pg.items.findIndex((x) => x.catband); if (i >= 0) { pg.items.splice(i, 1); pg.h -= CATBAND_H; } }
+      pg.title = pg.cats.map((c) => c.name).join(' + ');
     }
     const perCat = new Map();
-    pages.forEach((p) => perCat.set(p.cat.id, (perCat.get(p.cat.id) || 0) + 1));
+    pages.forEach((p) => { if (p.cats.length === 1) perCat.set(p.cats[0].id, (perCat.get(p.cats[0].id) || 0) + 1); });
     const seen = new Map();
 
     // 3) Dibujar
     const out = [];
     for (const pg of pages) {
-      const n = (seen.get(pg.cat.id) || 0) + 1;
-      seen.set(pg.cat.id, n);
-      const total = perCat.get(pg.cat.id);
+      const single = pg.cats.length === 1;
+      const cid = single ? pg.cats[0].id : null;
+      const n = single ? (seen.get(cid) || 0) + 1 : 1;
+      if (single) seen.set(cid, n);
+      const total = single ? perCat.get(cid) : 1;
       const cv = document.createElement('canvas');
       cv.width = W; cv.height = pg.h + 20;
       const ctx = cv.getContext('2d');
@@ -83,7 +116,7 @@
       let y = 40;
       ctx.textBaseline = 'alphabetic'; ctx.textAlign = 'left';
       ctx.fillStyle = colored ? '#ffffff' : '#0f172a'; ctx.font = `800 56px ${FONT}`;
-      const title = total > 1 ? `${pg.cat.name} (${n}/${total})` : pg.cat.name;
+      const title = total > 1 ? `${pg.title} (${n}/${total})` : pg.title;
       wrap(ctx, title, W - PAD * 2).slice(0, 2).forEach((ln, i) => { ctx.fillText(ln, PAD, y + 56 + i * 62); });
       y = 40 + 62 + 10;
       ctx.fillStyle = colored ? '#ccfbf1' : '#475569'; ctx.font = `${DETAIL_FS}px ${FONT}`;
@@ -99,6 +132,12 @@
       y = HEAD_H;
       let stripe = false;
       for (const it of pg.items) {
+        if (it.catband) {
+          ctx.fillStyle = colored ? '#0f766e' : '#0f172a'; ctx.fillRect(PAD - 14, y + 8, W - PAD * 2 + 28, CATBAND_H - 12);
+          ctx.fillStyle = '#ffffff'; ctx.font = `800 36px ${FONT}`; ctx.textAlign = 'left';
+          ctx.fillText(it.catband.toLocaleUpperCase('es'), PAD, y + 54);
+          y += CATBAND_H; stripe = false; continue;
+        }
         if (it.band) {
           ctx.fillStyle = colored ? '#e0e7ff' : '#d6f2ed'; ctx.fillRect(PAD - 14, y + 8, W - PAD * 2 + 28, BAND_H - 14);
           if (colored) { ctx.fillStyle = '#4f46e5'; ctx.fillRect(PAD - 14, y + 8, 10, BAND_H - 14); }
@@ -123,7 +162,7 @@
       ctx.textAlign = 'left'; ctx.fillStyle = '#94a3b8'; ctx.font = `${24}px ${FONT}`;
       ctx.fillText(`Imagen ${out.length + 1} de ${pages.length}`, PAD, cv.height - 22);
       const blob = await new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('No se pudo crear la imagen.'))), 'image/png'));
-      out.push({ name: `${pg.cat.name}${total > 1 ? ` ${n}-${total}` : ''}`, blob, w: cv.width, h: cv.height });
+      out.push({ name: `${pg.title}${total > 1 ? ` ${n}-${total}` : ''}`, blob, w: cv.width, h: cv.height });
     }
     return out;
   }

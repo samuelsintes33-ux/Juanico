@@ -259,6 +259,7 @@
     listLimit: 60,
     mv: { q: '', type: '', from: '', to: '', productId: null, items: [], hasMore: false, offset: 0, token: 0, loading: false },
     reminderDismissed: false,
+    sel: { on: false, ids: new Set() },
   };
   const PAGE = 60;
   const $ = (id) => document.getElementById(id);
@@ -332,11 +333,13 @@
     const detail = [p.color, p.presentation, p.capacity].filter(Boolean).join(' · ');
     const cat = state.filters.subcategoryId ? '' : Categories.pathText(p, state.catById);
     const inCart = globalThis.Cart && Cart.mode !== 'ver' && Cart.qty(Cart.mode, p.id) > 0;
-    return `<article class="card product ${p.archived ? 'archived' : ''} ${inCart ? 'in-cart' : ''}" data-id="${p.id}" tabindex="0" role="button" aria-label="Abrir ${esc(p.name)}">
-      ${thumb}
+    const sel = state.sel.on;
+    const picked = sel && state.sel.ids.has(p.id);
+    return `<article class="card product ${p.archived ? 'archived' : ''} ${inCart ? 'in-cart' : ''} ${sel ? 'selectable' : ''} ${picked ? 'picked' : ''}" data-id="${p.id}" tabindex="0" role="button" aria-label="${sel ? 'Elegir' : 'Abrir'} ${esc(p.name)}">
+      ${sel ? `<span class="sel-box" aria-hidden="true">${picked ? '✓' : ''}</span>` : ''}${thumb}
       <div class="pmain"><div class="pname">${esc(p.name)}${p.archived ? ' <span class="badge arch">Archivado</span>' : ''}</div>
         ${sub ? `<div class="psub">${esc(sub)}</div>` : ''}${detail ? `<div class="psub">${esc(detail)}</div>` : ''}${cat ? `<div class="pcat">${esc(cat)}</div>` : ''}</div>
-      <div class="pside">${qtyChip(p)}${priceHtml(p)}</div>${globalThis.Cart ? Cart.controlsHtml(p) : ''}</article>`;
+      <div class="pside">${qtyChip(p)}${priceHtml(p)}</div>${globalThis.Cart && !sel ? Cart.controlsHtml(p) : ''}</article>`;
   }
 
   function activeFilterCount() {
@@ -406,7 +409,7 @@
     }
     // Botón para compartir (imágenes) lo que se está viendo
     const shareBtn = !searching && state.products.length
-      ? (cat ? `<button type="button" class="btn small secondary" data-share="category" data-id="${cat.id}">Compartir «${esc(cat.name)}»</button>`
+      ? (cat ? `${sub ? `<button type="button" class="btn small" data-share="sub" data-id="${sub.id}">Compartir solo «${esc(sub.name)}»</button> ` : ''}<button type="button" class="btn small secondary" data-share="category" data-id="${cat.id}">Compartir toda «${esc(cat.name)}»</button>`
         : (!f.categoryId && !state.flat ? '<button type="button" class="btn small secondary" data-share="all">Compartir inventario completo</button>' : ''))
       : '';
     if (shareBtn) html = `<div class="tiles-note share-row">${shareBtn}</div>${html}`;
@@ -455,7 +458,97 @@
       box.innerHTML = shown.map(productCard).join('');
     }
     $('more-wrap').hidden = !br.showList && !br.searching ? true : list.length <= shown.length;
+    state.visibleIds = list.map((p) => p.id);
+    if ((br.showList || br.searching) && list.length && !(globalThis.Cart && Cart.mode !== 'ver')) {
+      $('browse-bar').insertAdjacentHTML('beforeend', `<div class="tiles-note share-row">${state.sel.on ? '<button type="button" class="btn small secondary" data-selmode="off">Cancelar selección</button>' : '<button type="button" class="btn small secondary" data-selmode="on">Seleccionar varios</button>'}</div>`);
+    } else if (state.sel.on && !(br.showList || br.searching)) { state.sel.on = false; state.sel.ids.clear(); }
+    renderSelBar();
     renderReminder();
+  }
+
+  /* ---- Selección de varios productos ---- */
+  function renderSelBar() {
+    let bar = $('sel-bar');
+    if (!bar) { bar = document.createElement('div'); bar.id = 'sel-bar'; bar.className = 'cart-bar sel-bar'; document.body.appendChild(bar); }
+    bar.hidden = !state.sel.on;
+    document.body.classList.toggle('sel-on', state.sel.on);
+    if (!state.sel.on) { bar.innerHTML = ''; return; }
+    const n = state.sel.ids.size;
+    bar.innerHTML = `<div><b>${n}</b> elegido${n === 1 ? '' : 's'}<div class="muted small-text"><button type="button" class="linklike" data-sel="all">Todos los de esta lista</button> · <button type="button" class="linklike" data-sel="none">Ninguno</button></div></div>
+      <div class="inline"><button type="button" class="btn secondary small" data-sel="cancel">Cancelar</button><button type="button" class="btn small" data-sel="edit" ${n ? '' : 'disabled'}>Editar ${n || ''}</button></div>`;
+  }
+  function toggleSel(id, force) {
+    const on = force === undefined ? !state.sel.ids.has(id) : force;
+    if (on) state.sel.ids.add(id); else state.sel.ids.delete(id);
+    const card = document.querySelector(`#product-list .product[data-id="${id}"]`);
+    if (card) { card.classList.toggle('picked', on); const b = card.querySelector('.sel-box'); if (b) b.textContent = on ? '✓' : ''; }
+    renderSelBar();
+  }
+  function setSelMode(on) {
+    state.sel.on = on; if (!on) state.sel.ids.clear();
+    renderProducts();
+  }
+
+  async function openBulk(ids, prev) {
+    const prods = ids.map((id) => state.products.find((x) => x.id === id)).filter((p) => p && !p.archived);
+    if (!prods.length) return;
+    const uniq = (key) => [...new Set(state.products.map((x) => x[key]).filter(Boolean))].sort((a, b) => Inventory.collator.compare(a, b));
+    const v = prev || {};
+    const row = (k, label, inner, hint) => `<div class="bk-row" data-bk-row="${k}"><label class="switch"><span class="sw-text">Cambiar «${label}»${hint ? `<small>${hint}</small>` : ''}</span><input type="checkbox" data-bk="${k}" ${v['on_' + k] ? 'checked' : ''}></label><div class="bk-in">${inner}</div></div>`;
+    const roots = Categories.rootsOf(state.categories);
+    const html = `<div class="stack"><div class="notice info"><span>Se aplicará a <b>${prods.length}</b> producto${prods.length === 1 ? '' : 's'}. <b>El nombre y el color no se cambian.</b> Solo se modifica lo que marques.</span></div>
+      ${row('price', 'Precio', `<input id="bk-price" inputmode="decimal" value="${esc(v.price || '')}" placeholder="Vacío = usar el precio general">`, 'Si lo dejas vacío, vuelven a usar el precio de su subcategoría o categoría.')}
+      ${row('quantity', 'Existencia', `<input id="bk-quantity" inputmode="decimal" value="${esc(v.quantity || '')}" placeholder="Cantidad correcta">`, 'Queda como un ajuste en el historial de cada producto.')}
+      ${row('presentation', 'Presentación', `<input id="bk-presentation" list="bk-dl-pres" maxlength="80" value="${esc(v.presentation || '')}" placeholder="Ej. Sobre"><datalist id="bk-dl-pres">${uniq('presentation').map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`)}
+      ${row('capacity', 'Capacidad', `<input id="bk-capacity" list="bk-dl-cap" maxlength="60" value="${esc(v.capacity || '')}" placeholder="Ej. 50 ml"><datalist id="bk-dl-cap">${uniq('capacity').map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`)}
+      ${row('unit', 'Unidad de medida', `<input id="bk-unit" list="bk-dl-unit" maxlength="20" value="${esc(v.unit || '')}" placeholder="Ej. sobres"><datalist id="bk-dl-unit">${UNIT_SUGGESTIONS.map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`)}
+      ${row('brand', 'Marca', `<input id="bk-brand" list="bk-dl-brand" maxlength="60" value="${esc(v.brand || '')}"><datalist id="bk-dl-brand">${uniq('brand').map((x) => `<option value="${esc(x)}">`).join('')}</datalist>`)}
+      ${row('notes', 'Notas', `<textarea id="bk-notes" maxlength="1000">${esc(v.notes || '')}</textarea>`)}
+      ${row('cat', 'Categoría y subcategoría', `<select id="bk-cat"><option value="">(sin categoría)</option>${roots.map((c) => `<option value="${c.id}" ${v.cat === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select><select id="bk-sub"></select>`, 'Mueve todos los elegidos.')}
+      <p class="muted small-text">Productos: ${esc(prods.slice(0, 6).map((p) => p.name).join(', '))}${prods.length > 6 ? ` y ${prods.length - 6} más` : ''}.</p></div>`;
+    let out = null;
+    const id = await UI.modal({
+      title: `Editar ${prods.length} producto${prods.length === 1 ? '' : 's'}`, cls: 'full', html,
+      actions: [{ id: 'cancel', label: 'Cancelar', kind: 'ghost' }, { id: 'ok', label: 'Aplicar cambios', kind: 'primary' }],
+      onOpen(d) {
+        const q = (s) => d.body.querySelector(s);
+        const fillSub = (sel) => { const c = q('#bk-cat').value; q('#bk-sub').innerHTML = `<option value="">(sin subcategoría)</option>` + (c ? Categories.childrenOf(state.categories, c).map((x) => `<option value="${x.id}" ${sel === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('') : ''); };
+        fillSub(v.sub);
+        q('#bk-cat').addEventListener('change', () => fillSub(''));
+        d.body.addEventListener('input', (e) => { const r = e.target.closest('[data-bk-row]'); if (r) r.querySelector('[data-bk]').checked = true; });
+        d.body.addEventListener('change', (e) => { const r = e.target.closest('[data-bk-row]'); if (r && !e.target.matches('[data-bk]')) r.querySelector('[data-bk]').checked = true; });
+      },
+      onAction(aid, body) {
+        if (aid !== 'ok') return;
+        const q = (s) => body.querySelector(s);
+        const o = {}; for (const k of ['price', 'quantity', 'presentation', 'capacity', 'unit', 'brand', 'notes', 'cat']) o['on_' + k] = q(`[data-bk=${k}]`).checked;
+        for (const k of ['price', 'quantity', 'presentation', 'capacity', 'unit', 'brand', 'notes']) o[k] = q('#bk-' + k).value;
+        o.cat = q('#bk-cat').value; o.sub = q('#bk-sub').value;
+        out = o;
+      },
+    });
+    if (id !== 'ok' || !out) return;
+    const on = (k) => out['on_' + k];
+    const changes = {};
+    for (const k of ['price', 'presentation', 'capacity', 'unit', 'brand', 'notes']) if (on(k)) changes[k] = out[k];
+    if (on('cat')) changes.category = { categoryId: out.cat, subcategoryId: out.sub };
+    if (!Object.keys(changes).length && !on('quantity')) { UI.toast('No marcaste ningún dato para cambiar.', 'error'); return openBulk(ids, out); }
+    if (!(await UI.confirm({ title: 'Aplicar cambios', message: `Se cambiarán ${prods.length} producto${prods.length === 1 ? '' : 's'}${on('quantity') ? ` (incluida la existencia: ${out.quantity || 'vacía'})` : ''}. Esto no cambia sus nombres ni colores.`, okLabel: 'Aplicar' }))) return openBulk(ids, out);
+    try {
+      if (Object.keys(changes).length) await Inventory.bulkUpdate(prods.map((p) => p.id), changes);
+      if (on('quantity')) {
+        if (!String(out.quantity).trim()) throw new AppError('VALIDATION', 'Escribe la existencia correcta o desmarca ese cambio.');
+        const opBase = DB.uuid();
+        const want = Number(String(out.quantity).replace(',', '.'));
+        for (const p of prods) { if (p.quantity === want && !isEst(p)) continue; await Inventory.registerMovement({ productId: p.id, type: 'ajuste', newQuantity: out.quantity, note: 'Ajuste en bloque', opId: `${opBase}:${p.id}` }); }
+      }
+      await reload();
+      UI.toast(`Listo: ${prods.length} producto${prods.length === 1 ? '' : 's'} actualizado${prods.length === 1 ? '' : 's'}.`, 'ok');
+      setSelMode(false);
+    } catch (e) {
+      UI.toast(DB.friendlyError(e), 'error');
+      return openBulk(ids, out);
+    }
   }
 
   function renderReminder() {
@@ -1206,7 +1299,30 @@
 
     // Lista de productos
     const list = $('product-list');
+    // Mantener presionado un producto: entra en modo selección con ese producto marcado
+    let lpTimer = null; let lpFired = false; let lpX = 0; let lpY = 0;
+    const lpCancel = () => { clearTimeout(lpTimer); lpTimer = null; };
+    list.addEventListener('pointerdown', (e) => {
+      const c = e.target.closest('.product');
+      if (!c || e.target.closest('.cart-row, [data-zoom], input, button') || (globalThis.Cart && Cart.mode !== 'ver')) return;
+      lpX = e.clientX; lpY = e.clientY; lpFired = false;
+      lpTimer = setTimeout(() => { lpFired = true; if (navigator.vibrate) try { navigator.vibrate(30); } catch (_) { /* nada */ } state.sel.on = true; state.sel.ids.add(c.dataset.id); renderProducts(); }, 550);
+    });
+    list.addEventListener('pointermove', (e) => { if (lpTimer && (Math.abs(e.clientX - lpX) > 10 || Math.abs(e.clientY - lpY) > 10)) lpCancel(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => list.addEventListener(ev, lpCancel));
+    list.addEventListener('contextmenu', (e) => { if (e.target.closest('.product')) e.preventDefault(); });
+    document.body.addEventListener('click', (e) => {
+      const sb = e.target.closest('[data-sel]');
+      if (!sb) return;
+      const a = sb.dataset.sel;
+      if (a === 'cancel') setSelMode(false);
+      else if (a === 'all') { (state.visibleIds || []).forEach((id) => state.sel.ids.add(id)); renderProducts(); }
+      else if (a === 'none') { state.sel.ids.clear(); renderProducts(); }
+      else if (a === 'edit') openBulk([...state.sel.ids]);
+    });
     list.addEventListener('click', (e) => {
+      if (state.sel.on) { const c = e.target.closest('.product'); if (c) { e.preventDefault(); e.stopPropagation(); if (!lpFired) toggleSel(c.dataset.id); lpFired = false; } return; }
+      if (lpFired) { lpFired = false; e.stopPropagation(); return; }
       if (globalThis.Cart && Cart.handleClick(e)) { e.stopPropagation(); return; }
       const z = e.target.closest('[data-zoom]');
       if (z) { e.stopPropagation(); Gallery.openProductPhoto(z.dataset.zoom); return; }
@@ -1218,10 +1334,12 @@
     list.addEventListener('change', (e) => { if (globalThis.Cart) Cart.handleChange(e); });
     $('browse-tiles').addEventListener('click', (e) => {
       const sh = e.target.closest('[data-share]');
-      if (sh) { Lists.openGenerator(sh.dataset.share === 'all' ? { scopeType: 'all' } : { scopeType: 'category', scopeId: sh.dataset.id }); return; }
+      if (sh) { Lists.openGenerator(sh.dataset.share === 'all' ? { scopeType: 'all' } : { scopeType: sh.dataset.share === 'sub' ? 'sub' : 'category', scopeId: sh.dataset.id }); return; }
       const b = e.target.closest('[data-nav]'); if (b) navTo(b.dataset.nav, b.dataset.id);
     });
     $('browse-bar').addEventListener('click', (e) => {
+      const sm = e.target.closest('[data-selmode]');
+      if (sm) { setSelMode(sm.dataset.selmode === 'on'); return; }
       const qk = e.target.closest('[data-quick]');
       if (qk) { const s = state.catById.get(qk.dataset.quick); if (s) Categories.quickNew(s); return; }
       const b = e.target.closest('[data-nav]'); if (b) navTo(b.dataset.nav, b.dataset.id);

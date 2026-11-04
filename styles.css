@@ -472,3 +472,15 @@ body.cart-on .fab { display: none; }
 .cloud-badge small { position: absolute; right: 0; top: 0; background: #f59e0b; color: #1c1917; border-radius: 999px; font-size: .62rem; padding: 0 5px; font-weight: 700; animation: none; }
 @keyframes cloud-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .cloud-badge.busy { animation: none; } }
+
+/* Selección de varios productos */
+.product.selectable { cursor: pointer; }
+.product.picked { outline: 3px solid var(--primary); background: color-mix(in srgb, var(--primary) 10%, var(--surface)); }
+.sel-box { position: absolute; top: 6px; left: 6px; z-index: 2; width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--primary); background: var(--surface); color: var(--primary); font-weight: 800; display: flex; align-items: center; justify-content: center; }
+.product.picked .sel-box { background: var(--primary); color: #fff; }
+.product { position: relative; }
+.sel-bar { border-top-color: var(--primary); }
+body.sel-on .fab, body.sel-on #fab-add { display: none; }
+.linklike { background: none; border: 0; padding: 0; color: var(--primary); font: inherit; text-decoration: underline; cursor: pointer; }
+.bk-row { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
+.bk-in { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
