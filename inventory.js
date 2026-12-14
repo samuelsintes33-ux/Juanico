@@ -105,6 +105,7 @@
     const notes = (input.notes == null ? '' : String(input.notes)).trim();
     if (notes.length > LIMITS.notes) fail('notes', `Las notas no pueden tener más de ${LIMITS.notes} caracteres.`);
     c.notes = notes;
+    c.hideInLists = !!input.hideInLists;
 
     const pr = parseDecimal(input.price);
     if (pr.invalid) fail('price', 'El precio debe ser un número válido (por ejemplo 500 o 12,50).');
@@ -207,7 +208,7 @@
         categoryId: c.categoryId, subcategoryId: c.categoryId ? c.subcategoryId : null,
         color: c.color, presentation: c.presentation, capacity: c.capacity, fields: c.fields,
         quantity: c.quantity, quantityStatus: c.quantity !== null ? c.quantityStatus : 'confirmed',
-        unit: c.unit, price: c.price, notes: c.notes,
+        unit: c.unit, price: c.price, notes: c.notes, hideInLists: c.hideInLists,
         hasPhoto: !!photo, thumb: photo ? photo.thumb : null, photoUpdatedAt: photo ? now : null,
         archived: false, archivedAt: null, createdAt: now, updatedAt: now,
       };
@@ -235,7 +236,7 @@
       if (!p) throw new AppError('NOT_FOUND', 'El producto ya no existe.');
       await checkCategoryRefs(S, c.categoryId, c.subcategoryId);
       const now = Date.now();
-      p.name = c.name; p.brand = c.brand; p.code = c.code; p.unit = c.unit; p.price = c.price; p.notes = c.notes;
+      p.name = c.name; p.brand = c.brand; p.code = c.code; p.unit = c.unit; p.price = c.price; p.notes = c.notes; p.hideInLists = c.hideInLists;
       p.color = c.color; p.presentation = c.presentation; p.capacity = c.capacity; p.fields = c.fields;
       p.categoryId = c.categoryId;
       p.subcategoryId = c.categoryId ? c.subcategoryId : null;
@@ -270,7 +271,7 @@
       for (const id of ids) {
         const p = await R(S.products.get(id));
         if (!p) continue;
-        const input = { name: p.name, brand: p.brand, code: p.code, unit: p.unit, color: p.color, presentation: p.presentation, capacity: p.capacity, fields: p.fields, notes: p.notes, price: p.price, categoryId: p.categoryId, subcategoryId: p.subcategoryId };
+        const input = { name: p.name, brand: p.brand, code: p.code, unit: p.unit, color: p.color, presentation: p.presentation, capacity: p.capacity, fields: p.fields, notes: p.notes, hideInLists: p.hideInLists, price: p.price, categoryId: p.categoryId, subcategoryId: p.subcategoryId };
         for (const k of keys) input[k] = changes[k];
         if (moveCat) { input.categoryId = changes.category.categoryId || null; input.subcategoryId = changes.category.subcategoryId || null; }
         const c = validateProductInput(input, false);
@@ -732,7 +733,8 @@
       }
       const now = Date.now();
       if (!order) { order = { id, num: list.reduce((a, o) => Math.max(a, o.num || 0), 0) + 1, createdAt: now }; list.push(order); }
-      Object.assign(order, { party, note, items: Object.fromEntries(wanted), prices, status: 'apartado', updatedAt: now });
+      const keptDsp = {}; for (const pid of wanted.keys()) if (order.dispatched && order.dispatched[pid]) keptDsp[pid] = true;
+      Object.assign(order, { party, note, items: Object.fromEntries(wanted), prices, status: 'apartado', updatedAt: now, dispatched: keptDsp, dispatchedAt: null });
       await R(S.settings.put({ key: 'heldOrders', value: list }));
       return { order, changed: work.length };
     });
@@ -757,6 +759,27 @@
       }
       if (order.reopened && order.invoicedAt && !order.firstInvoicedAt) order.firstInvoicedAt = order.invoicedAt;
       Object.assign(order, { status: 'facturado', invoicedAt: Date.now(), prices: fp, updatedAt: Date.now() });
+      await R(S.settings.put({ key: 'heldOrders', value: list }));
+      return order;
+    });
+  }
+
+  /* Despacho de un pedido apartado: marca qué productos ya se entregaron (no toca existencias ni factura).
+     patch: { dispatched?: { productId: true }, done?: boolean } */
+  function setHeldDispatch(id, patch) {
+    return DB.tx(['settings'], 'readwrite', async (S) => {
+      const row = await R(S.settings.get('heldOrders'));
+      const list = Array.isArray(row && row.value) ? row.value.slice() : [];
+      const order = list.find((o) => o.id === id);
+      if (!order) throw new AppError('NOT_FOUND', 'El pedido ya no existe.');
+      if (order.status !== 'apartado') throw new AppError('HELD_CLOSED', 'Este pedido ya fue facturado o cancelado.');
+      if (patch.dispatched) {
+        const d = {}; for (const pid of Object.keys(order.items || {})) if (patch.dispatched[pid]) d[pid] = true;
+        order.dispatched = d;
+      }
+      if (patch.done === true) order.dispatchedAt = Date.now();
+      if (patch.done === false) order.dispatchedAt = null;
+      order.updatedAt = Date.now();
       await R(S.settings.put({ key: 'heldOrders', value: list }));
       return order;
     });
@@ -861,7 +884,7 @@
     setPrices,
     MOVEMENT_TYPES, BAJA_REASONS, LIMITS,
     norm, fmtNum, fmtSigned, unitText, qtyText, parseDecimal, round2, round6, nextTs, collator,
-    validateProductInput, createProduct, updateProduct, bulkUpdate, setPhoto, setArchived,
+    validateProductInput, createProduct, updateProduct, bulkUpdate, setHeldDispatch, setPhoto, setArchived,
     deleteProduct, duplicateProduct, moveProducts, countMovements,
     registerMovement, registerBatch, resolveDiscrepancy, pendingDiscrepancies, summarizeBajas, updateMovementNote, listMovements,
     filterProducts, findSimilar,

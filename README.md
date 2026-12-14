@@ -92,3 +92,8 @@ Al terminar una salida (o facturar un pedido apartado) el recibo se puede elegir
 - **Seleccionar varios productos**: botón «Seleccionar varios» o mantener presionado un producto. Se cambian a la vez precio, existencia (como ajuste en el historial), presentación, capacidad, unidad, marca, notas y categoría/subcategoría. Nunca nombre ni color.
 - Datos: Stereo unificado (sobre / sobres / 50 ml) y «misma línea» activada en Stereo, Bibracare e Inexus (hecho en la nube; llega solo a los teléfonos).
 - Dentro de una subcategoría, el botón «Compartir solo «Stereo»» genera el listado (texto e imágenes) solo de esa subcategoría; «Compartir toda …» manda la categoría completa.
+
+## v1.9.0
+- **Despachar pedidos apartados**: en Pedidos, el botón «Empezar a despachar» abre la lista de producto + cantidad con una casilla por producto y totales abajo. «Despachar» deja el pedido como «DESPACHADO · sin facturar» (sigue apartado, sin tocar existencias; se factura aparte). Las casillas se guardan y se sincronizan. Si se edita el pedido, se quita lo de «despachado».
+- **Recibos largos en varias fotos**: si el recibo pasa de ~2000 px se corta entre productos, con «Parte n de N»; se comparten todas juntas.
+- **Ocultar del inventario compartido**: casilla «No mostrar en el inventario compartido» en cada producto y opción equivalente en el menú de cada categoría/subcategoría. En el generador de listados hay «Incluir productos ocultos».

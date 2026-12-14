@@ -781,6 +781,7 @@
       <label class="field"><span>Precio (${esc(state.settings.currency)})</span><input name="price" inputmode="decimal" value="${p && p.price !== null && p.price !== undefined ? esc(fmtNum(p.price)) : ''}" placeholder="Usar el precio general o sin precio"><span class="hint">Si lo dejas vacío se usará el precio general de su subcategoría o categoría, si existe.</span><span class="field-error" data-err="price"></span></label>
       ${creating ? `<label class="switch"><span class="sw-text">La cantidad inicial es aproximada<small>Se marcará como estimación (≈) y quedará separada de lo confirmado.</small></span><input type="checkbox" name="estimated"></label>` : ''}
       <label class="field"><span>Descripción o notas</span><textarea name="notes" maxlength="1000">${esc(p ? p.notes : '')}</textarea></label>
+      <label class="switch"><span class="sw-text">No mostrar en el inventario compartido<small>Si lo marcas, este producto no sale en los listados que compartes. En la aplicación se sigue viendo igual.</small></span><input type="checkbox" name="hideInLists" ${p && p.hideInLists ? 'checked' : ''}></label>
       <div class="field"><span>Otros datos del producto</span>
         <span class="hint">Añade las características que necesites (contenido, tipo, presentación de compra…). Si aún no lo sabes, deja el valor vacío y complétalo después.</span>
         <div id="cf-list">${(p && p.fields ? p.fields : []).map(fieldRow).join('')}</div>
@@ -917,7 +918,7 @@
             const fd = {
               id, name: form.elements.name.value, brand: form.elements.brand.value, code: form.elements.code.value,
               categoryId: catSel.value, subcategoryId: subSel.value, unit: form.elements.unit.value,
-              price: form.elements.price.value, notes: form.elements.notes.value,
+              price: form.elements.price.value, notes: form.elements.notes.value, hideInLists: form.elements.hideInLists.checked,
               color: form.elements.color.value, presentation: form.elements.presentation.value, capacity: form.elements.capacity.value,
               fields: [...d.body.querySelectorAll('.cf-row')].map((r) => ({ name: r.querySelector('.cf-name').value, value: r.querySelector('.cf-value').value })),
               quantityStatus: creating && form.elements.estimated && form.elements.estimated.checked ? 'estimated' : 'confirmed',

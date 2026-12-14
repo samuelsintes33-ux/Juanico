@@ -389,9 +389,9 @@
     const units = Object.values(o.items || {}).reduce((a, b) => a + b, 0);
     const tot = heldTotal(o);
     return `<div class="card" data-oid="${o.id}" style="margin-bottom:8px"><b>${o.reopened && o.status === 'apartado' ? 'Corrección de factura' : 'Pedido'} n.º ${o.num}${o.party ? ` — ${esc(o.party)}` : ''}</b>
-      <div class="muted small-text">${snap.length} producto${snap.length === 1 ? '' : 's'} · ${esc(fmt(units))} unidades${tot ? ` · ${esc(money(tot))}` : ''} · ${o.status === 'apartado' ? 'Apartado' : o.status === 'facturado' ? 'Facturado' : 'Cancelado'}</div>
+      <div class="muted small-text">${snap.length} producto${snap.length === 1 ? '' : 's'} · ${esc(fmt(units))} unidades${tot ? ` · ${esc(money(tot))}` : ''} · ${o.status === 'apartado' ? (o.dispatchedAt ? 'DESPACHADO · sin facturar' : (o.dispatched && Object.keys(o.dispatched).length ? `Despachando (${Object.keys(o.dispatched).length}/${snap.length})` : 'Apartado')) : o.status === 'facturado' ? 'Facturado' : 'Cancelado'}</div>
       <div class="muted small-text">${snap.slice(0, 4).map((x) => esc(`${fmt(x.n)} × ${nameOf(x.p)}`)).join('<br>')}${snap.length > 4 ? `<br>… y ${snap.length - 4} más` : ''}</div>
-      ${o.status === 'apartado' ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn small" data-hv="edit">Editar</button><button type="button" class="btn small" data-hv="invoice">Facturar</button><button type="button" class="btn small danger-ghost" data-hv="cancel">Cancelar pedido</button></div>` : ''}</div>`;
+      ${o.status === 'apartado' ? `<div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn small" data-hv="dispatch">${o.dispatchedAt ? 'Ver despacho' : (o.dispatched && Object.keys(o.dispatched).length ? 'Seguir despachando' : 'Empezar a despachar')}</button><button type="button" class="btn small secondary" data-hv="edit">Editar</button><button type="button" class="btn small secondary" data-hv="invoice">Facturar</button><button type="button" class="btn small danger-ghost" data-hv="cancel">Cancelar pedido</button></div>` : ''}</div>`;
   }).join('') : `<div class="empty"><p>${showClosed ? 'Aún no hay pedidos cerrados.' : 'No hay pedidos apartados. Usa el modo «Apartar» para crear uno.'}</p></div>`}`;
     };
     const d = UI.dialog({ title: 'Pedidos apartados', cls: 'sheet', html: html() });
@@ -407,7 +407,9 @@
       const o = heldOf(oid);
       if (!o) return;
       try {
-        if (act === 'edit') {
+        if (act === 'dispatch') {
+          await openDispatch(o.id); redraw();
+        } else if (act === 'edit') {
           if (!(await editHeld(o))) return;
           await d.close(); setMode('apartar'); await open('apartar');
         } else if (act === 'invoice') {
@@ -424,6 +426,68 @@
     };
     d.body.addEventListener('click', handler);
     d.foot.addEventListener('click', handler);
+  }
+
+  /* ---- Despacho: lista de lo que pidió el cliente, con casilla para ir marcando lo entregado ---- */
+  async function openDispatch(oid) {
+    const byId = S().catById;
+    const groupName = (p) => { const sc = p.subcategoryId && byId.get(p.subcategoryId); const c = p.categoryId && byId.get(p.categoryId); return (sc && sc.name) || (c && c.name) || 'Sin categoría'; };
+    const build = () => {
+      const o = heldOf(oid); if (!o) return null;
+      const rows = Object.entries(o.items || {}).map(([pid, n]) => ({ p: productOf(pid), n })).filter((x) => x.p)
+        .sort((a, b) => Inventory.collator.compare(groupName(a.p), groupName(b.p)) || Inventory.collator.compare(a.p.name, b.p.name));
+      return { o, rows };
+    };
+    const first = build(); if (!first) return;
+    const d = UI.dialog({ title: `Despachar pedido n.º ${first.o.num}${first.o.party ? ' — ' + first.o.party : ''}`, cls: 'sheet', html: '' });
+    const draw = () => {
+      const b = build(); if (!b) { d.close(); return; }
+      const { o, rows } = b;
+      const done = !!o.dispatchedAt;
+      const dsp = o.dispatched || {};
+      let last = null;
+      const body = rows.map((x) => {
+        const g = groupName(x.p); const head = g !== last ? `<div class="dsp-group">${esc(g)}</div>` : ''; last = g;
+        const on = !!dsp[x.p.id];
+        return `${head}<label class="dsp-row ${on ? 'on' : ''}"><input type="checkbox" data-dp="${x.p.id}" ${on ? 'checked' : ''} ${done ? 'disabled' : ''}><span class="dsp-name">${esc(nameOf(x.p))}</span><span class="dsp-qty">${esc(fmt(x.n))}<small>${esc(Inventory.unitText(x.p.unit, x.n))}</small></span></label>`;
+      }).join('');
+      const nDone = rows.filter((x) => dsp[x.p.id]).length;
+      const uDone = rows.filter((x) => dsp[x.p.id]).reduce((a, x) => a + x.n, 0);
+      const uAll = rows.reduce((a, x) => a + x.n, 0);
+      d.body.innerHTML = `${done ? '<div class="notice info"><span><b>Despachado, sin facturar.</b> Cuando quieras, factúralo desde «Pedidos».</span></div>' : ''}${body}
+        <div class="dsp-total"><b>Despachados: ${nDone} de ${rows.length} productos</b><br><span class="muted">Unidades: ${esc(fmt(uDone))} de ${esc(fmt(uAll))}${nDone < rows.length ? ` · faltan ${rows.length - nDone}` : ' · ¡todo listo!'}</span></div>`;
+      d.setFoot(done
+        ? '<button type="button" class="btn secondary" data-dv="undo">Quitar «despachado»</button><button type="button" class="btn" data-dv="close">Cerrar</button>'
+        : '<button type="button" class="btn secondary" data-dv="close">Cerrar</button><button type="button" class="btn" data-dv="done">Despachar</button>');
+    };
+    draw();
+    const onChange = async (e) => {
+      const cb = e.target.closest('[data-dp]'); if (!cb) return;
+      const o = heldOf(oid); if (!o) return;
+      const dsp = Object.assign({}, o.dispatched || {});
+      if (cb.checked) dsp[cb.dataset.dp] = true; else delete dsp[cb.dataset.dp];
+      try { await Inventory.setHeldDispatch(oid, { dispatched: dsp }); await Settings.load(); } catch (er) { UI.toast(DB.friendlyError(er), 'error'); }
+      draw();
+    };
+    const onClick = async (e) => {
+      const b = e.target.closest('[data-dv]'); if (!b) return;
+      const act = b.dataset.dv;
+      if (act === 'close') { d.close(); return; }
+      try {
+        if (act === 'undo') { await Inventory.setHeldDispatch(oid, { done: false }); await Settings.load(); draw(); return; }
+        if (act === 'done') {
+          const { o, rows } = build();
+          const missing = rows.filter((x) => !(o.dispatched || {})[x.p.id]).length;
+          if (missing && !(await UI.confirm({ title: 'Despachar el pedido', message: `Todavía tienes ${missing} producto${missing === 1 ? '' : 's'} sin marcar. ¿Despachar el pedido de todas formas?`, okLabel: 'Despachar', cancelLabel: 'Volver' }))) return;
+          await Inventory.setHeldDispatch(oid, { done: true }); await Settings.load();
+          UI.toast('Pedido despachado. Queda en «Pedidos» como despachado, sin facturar.', 'ok');
+          d.close();
+        }
+      } catch (er) { UI.toast(DB.friendlyError(er), 'error'); }
+    };
+    d.body.addEventListener('change', onChange);
+    d.foot.addEventListener('click', onClick);
+    await d.promise;
   }
 
   /* Carga un pedido apartado en el carrito de «Apartar» para editarlo. Devuelve false si el usuario se arrepiente. */
@@ -676,19 +740,20 @@
       if (cur) out.push(cur);
       return out;
     };
-    const H = draw(ctx, { W, PAD, FONT, wrap, dry: true });
-    cv.width = W; cv.height = Math.ceil(H);
+    const marks = [];
+    const H = draw(ctx, { W, PAD, FONT, wrap, dry: true, marks });
+    cv.width = W; cv.height = Math.ceil(H); cv._marks = marks.slice();
     ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, cv.height);
-    draw(ctx, { W, PAD, FONT, wrap, dry: false });
+    draw(ctx, { W, PAD, FONT, wrap, dry: false, marks: [] });
     return cv;
   }
   const toBlob = (cv) => new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error('No se pudo crear la imagen.'))), 'image/png'));
 
-  function receiptImage(r, withPrices) {
+  function receiptCanvas(r, withPrices) {
     const o = ropts(r, withPrices);
     const k = o.compact ? 0.78 : 1;          // factor de tamaño: el recibo compacto es más estrecho y de letra más pequeña
     const f = (n) => Math.round(n * k);
-    const cv = canvasFor((ctx, { W, PAD, FONT, wrap, dry }) => {
+    const cv = canvasFor((ctx, { W, PAD, FONT, wrap, dry, marks }) => {
       let y = PAD * (o.compact ? 0.6 : 1);
       const txt = (s, font, color, x, align) => { if (dry) return; ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align || 'left'; ctx.textBaseline = 'alphabetic'; ctx.fillText(s, x, y); };
       const rule = (light) => { if (!dry) { ctx.strokeStyle = light ? '#e2e8f0' : '#cbd5e1'; ctx.lineWidth = o.compact ? 1 : 2; ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(W - PAD, y); ctx.stroke(); } };
@@ -720,7 +785,7 @@
           const saved = y; y = top + LHc;
           txt(qtxt, `600 ${f(28)}px ${FONT}`, SOFT, o.prices ? qx + 10 : W - PAD, 'right');
           if (o.prices) txt(lt !== null ? fmt(lt) : '—', `800 ${f(30)}px ${FONT}`, lt !== null && isUnpaid(o, i) ? '#c2410c' : NAME, W - PAD, 'right');
-          y = saved + 6;
+          y = saved + 6; marks.push(y);
         }
         rule(); y += 4;
       } else {
@@ -740,7 +805,7 @@
             txt(`${fmt(x.n)} ${Inventory.unitText(x.p.unit, x.n)}`, `700 ${f(30)}px ${FONT}`, '#0f766e', PAD);
             if (o.prices) txt('sin precio', `600 ${f(26)}px ${FONT}`, '#b45309', W - PAD, 'right');
           }
-          y += 14; rule(true); y += 4;
+          y += 14; rule(true); y += 4; marks.push(y);
         }
       }
       const tr = totalsRows(r, o);
@@ -768,7 +833,43 @@
       if (r.note) for (const l of wrap(r.note, `500 ${f(26)}px ${FONT}`, W - 2 * PAD)) { y += f(38); txt(l, `500 ${f(26)}px ${FONT}`, '#475569', PAD); }
       return y + PAD * (o.compact ? 0.7 : 1);
     }, o.compact ? 600 : 760);
-    return toBlob(cv);
+    return cv;
+  }
+  const receiptImage = (r, o) => toBlob(receiptCanvas(r, o));
+
+  /* Recibo en varias fotos cuando es largo: se corta entre productos (nunca por la mitad de uno),
+     cada foto lleva «Parte n de N» y las siguientes repiten el encabezado. Devuelve una lista de imágenes. */
+  const RECEIPT_MAX_H = 2000;
+  async function receiptImages(r, withPrices) {
+    const cv = receiptCanvas(r, withPrices);
+    const H = cv.height; const marks = (cv._marks || []).filter((m) => m > 120 && m < H - 120);
+    const n = Math.ceil(H / RECEIPT_MAX_H);
+    if (n <= 1 || !marks.length) return [await toBlob(cv)];
+    const cuts = [];
+    for (let i = 1; i < n; i++) {
+      const target = (H * i) / n; let best = null;
+      for (const m of marks) if (m > (cuts[cuts.length - 1] || 0) + 200 && (best === null || Math.abs(m - target) < Math.abs(best - target))) best = m;
+      if (best !== null) cuts.push(best);
+    }
+    const edges = [0, ...cuts, H]; const N = edges.length - 1;
+    const o = ropts(r, withPrices); const W = cv.width; const PAD = Math.round(W * 0.047);
+    const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+    const out = [];
+    for (let i = 0; i < N; i++) {
+      const sh = edges[i + 1] - edges[i]; const top = i ? 90 : 0; const bot = 56;
+      const p = document.createElement('canvas'); p.width = W; p.height = sh + top + bot;
+      const x = p.getContext('2d'); x.fillStyle = '#ffffff'; x.fillRect(0, 0, W, p.height);
+      x.drawImage(cv, 0, edges[i], W, sh, 0, top, W, sh);
+      x.textBaseline = 'alphabetic';
+      if (i) {
+        x.font = `800 30px ${FONT}`; x.fillStyle = '#0f766e'; x.textAlign = 'left'; x.fillText(r.t === 'salida' ? 'PEDIDO' : 'ENTRADA', PAD, 52);
+        if (r.party) { x.font = `700 26px ${FONT}`; x.fillStyle = '#334155'; x.textAlign = 'right'; x.fillText(r.party.length > 28 ? `${r.party.slice(0, 27)}…` : r.party, W - PAD, 52); }
+        x.strokeStyle = '#cbd5e1'; x.lineWidth = 2; x.beginPath(); x.moveTo(PAD, 70); x.lineTo(W - PAD, 70); x.stroke();
+      }
+      x.font = `700 24px ${FONT}`; x.fillStyle = '#64748b'; x.textAlign = 'right'; x.fillText(`Parte ${i + 1} de ${N}${i < N - 1 ? ' · sigue' : ''}`, W - PAD, sh + top + 38);
+      out.push(await toBlob(p));
+    }
+    return out;
   }
 
   /* Convierte cualquier texto (por ejemplo un listado) en una imagen legible. */
@@ -799,6 +900,20 @@
     return 'downloaded';
   }
 
+  /* Comparte varias imágenes a la vez (WhatsApp las recibe juntas); si no se puede, las descarga todas. */
+  async function shareBlobs(items, type, title) {
+    const files = items.map((x) => new File([x.blob], x.name, { type }));
+    if (navigator.canShare && navigator.share) {
+      let ok = false;
+      try { ok = navigator.canShare({ files }); } catch (_) { /* nada */ }
+      if (ok) {
+        try { await navigator.share({ files, title }); return 'shared'; } catch (e) { if (e && e.name === 'AbortError') return 'cancelled'; }
+      }
+    }
+    for (const x of items) UI.download(x.blob, x.name);
+    return 'downloaded';
+  }
+
   async function showBajaDone(r) {
     const totalU = r.snapshot.reduce((a, x) => a + x.n, 0);
     return UI.alert({
@@ -825,6 +940,7 @@
         ${sw('dn-color', 'Color junto al nombre del producto', pf.color)}</div></details>
       ${wp ? `<details class="card"><summary><b>Fiado: productos que no paga ahora</b></summary><div class="stack" style="margin-top:8px"><p class="muted small-text">Marca lo que queda pendiente. El recibo mostrará «Pagado» y «Pendiente». Esto no se guarda en el historial: solo sirve para este recibo.</p>${r.snapshot.map((x, i) => lineTotal(x) === null ? '' : `<label class="switch"><span class="sw-text">${esc(nameOf(x.p))}<small>${fmt(x.n)} × ${fmt(x.price)} = ${fmt(lineTotal(x))}</small></span><input type="checkbox" class="dn-un" data-i="${i}"></label>`).join('')}</div></details>` : ''}
       <div style="text-align:center"><img id="dn-prev" alt="Vista previa del recibo" style="max-width:100%;max-height:220px;border:1px solid var(--border,#ddd);border-radius:8px"></div>
+      <p id="dn-parts" class="muted small-text" style="text-align:center;margin:0"></p>
       <button type="button" class="btn" data-dn="img">Compartir recibo (imagen)</button>
       <button type="button" class="btn secondary" data-dn="txt">Compartir como texto</button>
       <button type="button" class="btn secondary" data-dn="file">Compartir archivo de texto (.txt)</button>
@@ -840,7 +956,7 @@
           const my = ++tk;
           const o = cur();
           Settings.set('receiptPrefs', Object.assign({}, o, { unpaid: undefined })).catch(() => {});
-          try { const bl = await receiptImage(r, o); if (my !== tk) return; if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(bl); q('#dn-prev').src = url; } catch (_) { /* sin vista previa */ }
+          try { const bls = await receiptImages(r, o); if (my !== tk) return; if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(bls[0]); q('#dn-prev').src = url; q('#dn-parts').textContent = bls.length > 1 ? `Es un recibo largo: se enviará en ${bls.length} fotos para que se vean bien.` : ''; } catch (_) { /* sin vista previa */ }
         };
         preview();
         d.body.addEventListener('change', (e) => { if (e.target.matches('input[type=checkbox]')) preview(); });
@@ -853,8 +969,9 @@
           const base = `${r.t === 'salida' ? 'pedido' : 'entrada'}${r.party ? '-' + r.party.toLowerCase().replace(/[^a-z0-9áéíóúñ]+/gi, '-').replace(/^-|-$/g, '') : ''}`;
           try {
             if (b.dataset.dn === 'img') {
-              const res = await shareBlob(await receiptImage(r, o), `${base}.png`, 'image/png', 'Recibo');
-              if (res === 'downloaded') UI.toast('Se guardó la imagen en tu teléfono. Envíala desde WhatsApp › adjuntar › galería.');
+              const imgs = await receiptImages(r, o);
+              const res = await shareBlobs(imgs.map((bl, i) => ({ blob: bl, name: imgs.length > 1 ? `${base}-parte${i + 1}.png` : `${base}.png` })), 'image/png', 'Recibo');
+              if (res === 'downloaded') UI.toast(imgs.length > 1 ? `Se guardaron ${imgs.length} imágenes en tu teléfono. Envíalas juntas desde WhatsApp › adjuntar › galería.` : 'Se guardó la imagen en tu teléfono. Envíala desde WhatsApp › adjuntar › galería.');
             } else if (b.dataset.dn === 'file') {
               const res = await shareBlob(new Blob([summaryText(r, o, false)], { type: 'text/plain' }), `${base}.txt`, 'text/plain', 'Recibo');
               if (res === 'downloaded') UI.toast('Se guardó el archivo en tu teléfono.');
@@ -887,5 +1004,5 @@
     renderBar();
   }
 
-  globalThis.Cart = { _test: { summaryText, receiptImage, showDone, groupTotals, totalsRows: (r, o) => totalsRows(r, o) }, openHeld, openInvoices, init, reload, addToCart(t, id, n) { setQty(t, id, n); }, textImage, shareBlob, controlsHtml, handleClick, handleChange, setMode, refreshUI, open, get mode() { return mode; }, qty, count, total };
+  globalThis.Cart = { _test: { summaryText, receiptImage, receiptImages, showDone, groupTotals, totalsRows: (r, o) => totalsRows(r, o) }, openHeld, openInvoices, init, reload, addToCart(t, id, n) { setQty(t, id, n); }, textImage, shareBlob, controlsHtml, handleClick, handleChange, setMode, refreshUI, open, get mode() { return mode; }, qty, count, total };
 })();

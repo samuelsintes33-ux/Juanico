@@ -121,6 +121,18 @@
   /* ---- «Misma línea»: todos los productos de la subcategoría comparten marca, presentación, capacidad, unidad y precio;
      solo cambian el nombre y el color. line = null la desactiva. price (opcional) es el precio general de la subcategoría.
      applyExisting: iguala también los productos que ya existen en ella. ---- */
+  /* Oculta (o vuelve a mostrar) una categoría o subcategoría en los listados que se comparten. */
+  function setHidden(id, hidden) {
+    return DB.tx(['categories'], 'readwrite', async (S) => {
+      const cat = await R(S.categories.get(id));
+      if (!cat) throw new AppError('NOT_FOUND', 'La categoría ya no existe.');
+      if (hidden) cat.hideInLists = true; else delete cat.hideInLists;
+      cat.updatedAt = Date.now();
+      await R(S.categories.put(cat));
+      return cat;
+    });
+  }
+
   function setLine(id, line, opts) {
     const o = opts || {};
     const t = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
@@ -464,7 +476,7 @@
       const n = productCount(st.products, c);
       const subs = isSub ? 0 : childrenOf(st.categories, c.id).length;
       const price = c.generalPrice !== null && c.generalPrice !== undefined ? ` · precio general ${esc(money(c.generalPrice))}` : '';
-      const info = `${n} producto${n === 1 ? '' : 's'}${subs ? ` · ${subs} subcategoría${subs === 1 ? '' : 's'}` : ''}${price}${c.line ? ' · misma línea' : ''}`;
+      const info = `${n} producto${n === 1 ? '' : 's'}${subs ? ` · ${subs} subcategoría${subs === 1 ? '' : 's'}` : ''}${price}${c.line ? ' · misma línea' : ''}${c.hideInLists ? ' · oculta al compartir' : ''}`;
       return `<div class="cat-row${isSub ? ' sub' : ''}" data-id="${c.id}">
         <div class="cat-main"><b>${esc(c.name)}</b><span class="muted">${info}</span></div>
         <div class="cat-ctl">
@@ -511,6 +523,7 @@
       const items = [{ id: 'view', label: 'Ver sus productos' }, { id: 'rename', label: 'Cambiar nombre' }, { id: 'price', label: 'Precio general' }];
       if (!isSub) items.push({ id: 'addsub', label: 'Añadir subcategoría' });
       if (isSub) { if (cat.line) items.push({ id: 'quick', label: 'Nuevo producto de esta línea (nombre y color)' }); items.push({ id: 'line', label: cat.line ? 'Editar «misma línea»' : 'Activar «misma línea» (solo cambia nombre y color)' }); }
+      items.push({ id: 'hide', label: cat.hideInLists ? 'Volver a mostrar en el inventario compartido' : 'No mostrar en el inventario compartido' });
       items.push({ id: 'moveall', label: 'Mover todos sus productos a…' });
       items.push({ id: 'delete', label: isSub ? 'Eliminar subcategoría' : 'Eliminar categoría', danger: true });
       const choice = await UI.actionSheet(cat.name, items);
@@ -521,6 +534,10 @@
       } else if (choice === 'rename') {
         const v = await UI.prompt({ title: 'Cambiar nombre', label: 'Nombre', value: cat.name, okLabel: 'Guardar', maxlength: NAME_MAX, submit: (x) => rename(cat.id, x) });
         if (v !== null) { UI.toast('Nombre actualizado. Productos y galería ya lo reflejan.', 'ok'); await refresh(); }
+      } else if (choice === 'hide') {
+        await setHidden(cat.id, !cat.hideInLists);
+        UI.toast(cat.hideInLists ? `«${cat.name}» vuelve a salir en los listados compartidos.` : `«${cat.name}» ya no sale en los listados compartidos (en la app se sigue viendo).`, 'ok');
+        await refresh();
       } else if (choice === 'line') {
         await lineDialog(cat);
         await refresh();
@@ -699,6 +716,6 @@
     NAME_MAX, sortCategories, rootsOf, childrenOf,
     create, rename, move, setGeneralPrice, remove, moveAllProducts,
     productCount, resolvePrice, pathNames, pathText,
-    askTarget, openManager, openPriceGroups, priceGroups, setLine, suggestLine, lineDialog, quickNew,
+    askTarget, openManager, openPriceGroups, priceGroups, setLine, setHidden, suggestLine, lineDialog, quickNew,
   };
 })();

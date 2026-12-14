@@ -44,15 +44,27 @@
     const scope = o.scope || { type: 'all' };
     const ids = new Set(scope.ids || []);
     const currency = o.currency || 'CUP';
-    const excluded = { unknownQty: 0, noPrice: 0, zero: 0 };
+    const excluded = { unknownQty: 0, noPrice: 0, zero: 0, hidden: 0 };
 
     let list = products.filter((p) => !p.archived);
     if (scope.type === 'category') list = list.filter((p) => p.categoryId === scope.id);
     else if (scope.type === 'sub') list = list.filter((p) => p.subcategoryId === scope.id);
     else if (scope.type === 'manual') list = list.filter((p) => ids.has(p.id));
 
+    /* Ocultos del inventario compartido: producto marcado, o su subcategoría / categoría marcada.
+       No se aplica si eliges los productos a mano, ni a la categoría o subcategoría que estás compartiendo directamente. */
+    const isHidden = (p) => {
+      if (o.includeHidden || scope.type === 'manual') return false;
+      if (p.hideInLists) return true;
+      const sub = p.subcategoryId ? byId.get(p.subcategoryId) : null;
+      const cat = p.categoryId ? byId.get(p.categoryId) : null;
+      if (sub && sub.hideInLists && !(scope.type === 'sub' && scope.id === sub.id)) return true;
+      if (cat && cat.hideInLists && !(scope.type === 'category' && scope.id === cat.id)) return true;
+      return false;
+    };
     const rows = [];
     for (const p of list) {
+      if (isHidden(p)) { excluded.hidden++; continue; }
       const isEst = p.quantityStatus === 'estimated' && p.quantity !== null && p.quantity !== undefined;
       const qtyKnown = p.quantity !== null && p.quantity !== undefined && !(isEst && o.includeEstimated === false);
       if (o.excludeZero && qtyKnown && !isEst && p.quantity === 0) { excluded.zero++; continue; }
@@ -239,6 +251,7 @@
         <label class="switch"><span class="sw-text">Mostrar el color junto al nombre<small>Solo si el producto tiene color y no aparece ya en el nombre.</small></span><input type="checkbox" id="l-color"></label>
         <div id="l-est-opts"><label class="switch"><span class="sw-text">Mostrar cantidades aproximadas<small>Se escriben como «aprox.». Si lo desactivas, esos productos se tratan como sin cantidad registrada.</small></span><input type="checkbox" id="l-est"></label></div>
         <label class="switch"><span class="sw-text">Imágenes a color<small>Categorías, subcategorías y productos en colores distintos para que se distingan de un vistazo. Si lo desactivas, salen en blanco y negro.</small></span><input type="checkbox" id="l-colorimg"></label>
+        <label class="switch"><span class="sw-text">Incluir productos ocultos<small>Los marcados como «No mostrar en el inventario compartido» (o en una categoría oculta) no salen en el listado. Actívalo solo si quieres verlos esta vez.</small></span><input type="checkbox" id="l-hidden"></label>
         <label class="switch"><span class="sw-text">Acortar nombres<small>Quita del nombre el texto de su subcategoría: «Stereo 7.1» queda «7.1» bajo STEREO.</small></span><input type="checkbox" id="l-strip"></label>
         <div class="section-title">Vista previa</div>
         <div id="l-count" class="muted small-text"></div>
@@ -267,7 +280,7 @@
       order: $('#l-order').value,
       includeUnknownQty: $('#l-inc-qty').checked, unknownQtyLabel: $('#l-qty-label').value.trim() || 'Sin cantidad registrada',
       includeNoPrice: $('#l-inc-price').checked, noPriceLabel: $('#l-price-label').value.trim() || 'Sin precio',
-      excludeZero: $('#l-zero').checked, stripPrefix: $('#l-strip').checked,
+      excludeZero: $('#l-zero').checked, stripPrefix: $('#l-strip').checked, includeHidden: $('#l-hidden').checked,
       includeColor: $('#l-color').checked, includeEstimated: $('#l-est').checked, colorImages: $('#l-colorimg').checked,
       currency: st.settings.currency,
     });
@@ -285,6 +298,7 @@
       const notes = [];
       if (r.excluded.unknownQty) notes.push(`${r.excluded.unknownQty} sin cantidad registrada`);
       if (r.excluded.noPrice) notes.push(`${r.excluded.noPrice} sin precio`);
+      if (r.excluded.hidden) notes.push(`${r.excluded.hidden} oculto${r.excluded.hidden === 1 ? '' : 's'} del inventario compartido`);
       if (r.excluded.zero) notes.push(`${r.excluded.zero} agotado${r.excluded.zero === 1 ? '' : 's'}`);
       $('#l-count').textContent = `${r.count} producto${r.count === 1 ? '' : 's'} en la lista` + (notes.length ? ` · no incluidos: ${notes.join(', ')}` : '');
       $('#l-preview').textContent = r.text || 'No hay productos para este listado. Cambia la selección o las opciones.';

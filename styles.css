@@ -484,3 +484,14 @@ body.sel-on .fab, body.sel-on #fab-add { display: none; }
 .linklike { background: none; border: 0; padding: 0; color: var(--primary); font: inherit; text-decoration: underline; cursor: pointer; }
 .bk-row { border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; }
 .bk-in { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+
+/* Despacho de pedidos */
+.dsp-group { margin: 14px 0 4px; font-weight: 800; font-size: .8rem; letter-spacing: .04em; text-transform: uppercase; color: var(--muted, #64748b); }
+.dsp-row { display: flex; align-items: center; gap: 12px; padding: 12px 10px; border: 1px solid var(--border, #e2e8f0); border-radius: 10px; margin-bottom: 6px; cursor: pointer; }
+.dsp-row input { width: 26px; height: 26px; flex: none; accent-color: #0f766e; }
+.dsp-row .dsp-name { flex: 1; font-weight: 700; font-size: 1.02rem; }
+.dsp-row .dsp-qty { font-weight: 800; font-size: 1.15rem; white-space: nowrap; text-align: right; }
+.dsp-row .dsp-qty small { display: block; font-weight: 500; font-size: .72rem; opacity: .7; }
+.dsp-row.on { background: rgba(15, 118, 110, .1); border-color: #0f766e; }
+.dsp-row.on .dsp-name { text-decoration: line-through; opacity: .65; }
+.dsp-total { position: sticky; bottom: 0; margin-top: 12px; padding: 12px; border-radius: 10px; background: var(--surface, #fff); border: 2px solid #0f766e; }

@@ -6,7 +6,7 @@
   const esc = (s) => UI.esc(s);
 
   const APP_ID = 'almacen-inventario';
-  const APP_VERSION = '1.8.0';
+  const APP_VERSION = '1.9.0';
   const BACKUP_SCHEMA = 2; // versión del formato de copia (coincide con la versión de la base de datos)
   const LOCAL_ONLY_KEYS = ['lastBackupAt', 'syncState', 'carts', 'cloud']; // propios de cada teléfono: nunca viajan en copias
 
@@ -166,6 +166,7 @@
         order: isNum(c.order) ? c.order : 0, generalPrice: isNum(c.generalPrice) ? c.generalPrice : null,
         createdAt: isNum(c.createdAt) ? c.createdAt : Date.now(), updatedAt: isNum(c.updatedAt) ? c.updatedAt : Date.now(),
       });
+      if (c.hideInLists === true) clean.categories[clean.categories.length - 1].hideInLists = true;
       if (c.line && typeof c.line === 'object' && c.parentId) {
         const L = c.line; const t = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
         clean.categories[clean.categories.length - 1].line = { brand: t(L.brand, 60), presentation: t(L.presentation, 80), capacity: t(L.capacity, 60), unit: t(L.unit, 20) };
@@ -194,7 +195,7 @@
       clean.products.push({
         id: p.id, name: String(p.name).slice(0, 120), brand: String(p.brand || '').slice(0, 60), code: String(p.code || '').slice(0, 60),
         categoryId: p.categoryId || null, subcategoryId: p.subcategoryId || null,
-        quantity: q, unit: String(p.unit || '').slice(0, 20), price: isNum(p.price) ? p.price : null, notes: String(p.notes || '').slice(0, 1000),
+        quantity: q, unit: String(p.unit || '').slice(0, 20), price: isNum(p.price) ? p.price : null, notes: String(p.notes || '').slice(0, 1000), hideInLists: p.hideInLists === true,
         color: String(p.color || '').slice(0, Inventory.LIMITS.color), presentation: String(p.presentation || '').slice(0, Inventory.LIMITS.presentation),
         capacity: String(p.capacity || '').slice(0, Inventory.LIMITS.capacity), fields: cleanFieldList(p.fields),
         quantityStatus: p.quantityStatus === 'estimated' && q !== null ? 'estimated' : 'confirmed',
