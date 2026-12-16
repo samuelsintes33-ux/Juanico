@@ -97,3 +97,10 @@ Al terminar una salida (o facturar un pedido apartado) el recibo se puede elegir
 - **Despachar pedidos apartados**: en Pedidos, el botón «Empezar a despachar» abre la lista de producto + cantidad con una casilla por producto y totales abajo. «Despachar» deja el pedido como «DESPACHADO · sin facturar» (sigue apartado, sin tocar existencias; se factura aparte). Las casillas se guardan y se sincronizan. Si se edita el pedido, se quita lo de «despachado».
 - **Recibos largos en varias fotos**: si el recibo pasa de ~2000 px se corta entre productos, con «Parte n de N»; se comparten todas juntas.
 - **Ocultar del inventario compartido**: casilla «No mostrar en el inventario compartido» en cada producto y opción equivalente en el menú de cada categoría/subcategoría. En el generador de listados hay «Incluir productos ocultos».
+
+## v1.10.0
+- Listados: los productos agotados (cero, negativos o aproximados en cero) ya no se comparten; «No incluir agotados» viene activado por defecto.
+- Texto del listado más claro: título y fecha, franja por categoría, subcategoría en negrita con su cantidad y el precio una sola vez cuando todos cuestan igual.
+- Imágenes del listado: cada marca va en 1 a 3 imágenes con el nombre enorme y un color de fondo propio; las subcategorías pequeñas que comparten imagen llevan cada una su color.
+- Recibo: interruptor «Dividir la foto en 2 partes» (además de la división automática en recibos largos) y texto con separadores.
+- Despachar pedido: se puede cambiar la cantidad (+/−, o tocando el número), editar el producto, añadir otro producto y crear uno nuevo sin salir.

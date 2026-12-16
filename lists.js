@@ -18,7 +18,7 @@
     format: 1, order: 'alpha',
     includeUnknownQty: true, unknownQtyLabel: 'Sin cantidad registrada',
     includeNoPrice: true, noPriceLabel: 'Sin precio',
-    excludeZero: false, stripPrefix: true,
+    excludeZero: true, stripPrefix: true,
     includeEstimated: true, includeColor: false, colorImages: true,
   };
 
@@ -67,7 +67,7 @@
       if (isHidden(p)) { excluded.hidden++; continue; }
       const isEst = p.quantityStatus === 'estimated' && p.quantity !== null && p.quantity !== undefined;
       const qtyKnown = p.quantity !== null && p.quantity !== undefined && !(isEst && o.includeEstimated === false);
-      if (o.excludeZero && qtyKnown && !isEst && p.quantity === 0) { excluded.zero++; continue; }
+      if (o.excludeZero && typeof p.quantity === 'number' && p.quantity <= 0.000001) { excluded.zero++; continue; }
       if (wantsQty && !qtyKnown && !o.includeUnknownQty) { excluded.unknownQty++; continue; }
       const price = Categories.resolvePrice(p, byId);
       const hasPrice = price.value !== null;
@@ -89,8 +89,8 @@
         qty: wantsQty ? extras[0] : '',
         price: wantsPrice ? extras[extras.length - 1] : '',
       };
-      line = ['- ' + line, ...extras].join(' — ');
-      rows.push({ p, cat, sub, line, name: p.name, img: imgRow });
+      const sortLine = ['- ' + line, ...extras].join(' — ');
+      rows.push({ p, cat, sub, line: sortLine, label: line, extras, priceVal: hasPrice ? price.value : null, name: p.name, img: imgRow });
     }
 
     const catIds = new Set(rows.map((r) => (r.cat ? r.cat.id : '')));
@@ -120,16 +120,29 @@
       glist.forEach((g) => g.rows.sort((a, b) => Inventory.collator.compare(a.line, b.line)));
     }
 
+    /* Texto para WhatsApp: título y fecha arriba; cada categoría con su franja; cada subcategoría en negrita con su
+       cantidad de productos; si todos los productos de un grupo cuestan lo mismo, el precio se dice una vez en el encabezado. */
     const lines = [];
     const title = (o.title || '').trim();
     const note = (o.note || '').trim();
-    if (title) lines.push(title);
+    const BAR = '━━━━━━━━━━━━━━';
+    const firstCat = rows.length && rows[0].cat ? rows[0].cat.name.toLocaleUpperCase('es') : '';
+    lines.push(`*${title || (!multiCat && firstCat && scope.type !== 'all' ? firstCat : 'INVENTARIO')}*`);
+    lines.push(`_${new Date().toLocaleDateString('es', { dateStyle: 'long' })}_`);
     if (note) lines.push(note);
-    if (title || note) lines.push('');
+    lines.push('');
     const onlyUncategorized = glist.length === 1 && glist[0].key === '|';
+    let lastCat = null;
     glist.forEach((g, gi) => {
-      if (!onlyUncategorized) { lines.push(g.header); lines.push(''); }
-      g.rows.forEach((r) => lines.push(r.line));
+      const r0 = g.rows[0];
+      const catName = r0.cat ? r0.cat.name : 'Sin categoría';
+      if (!onlyUncategorized && multiCat && catName !== lastCat) { if (lastCat !== null) lines.push(''); lines.push(BAR, `*${catName.toLocaleUpperCase('es')}*`, BAR, ''); lastCat = catName; }
+      const same = wantsPrice && g.rows.length > 1 && g.rows.every((r) => r.priceVal !== null && r.priceVal === g.rows[0].priceVal);
+      if (!onlyUncategorized) {
+        const subName = (r0.sub ? r0.sub.name : (multiCat ? 'Otros' : catName)).toLocaleUpperCase('es');
+        lines.push(`*▸ ${subName}* (${g.rows.length})${same ? ` — ${Inventory.fmtNum(g.rows[0].priceVal)} ${currency} c/u` : ''}`);
+      }
+      g.rows.forEach((r) => lines.push(['• ' + r.label, ...(same ? r.extras.slice(0, wantsQty ? 1 : 0) : r.extras)].join(' — ')));
       if (gi < glist.length - 1) lines.push('');
     });
     const structure = glist.map((g) => {

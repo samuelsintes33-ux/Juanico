@@ -428,7 +428,8 @@
     d.foot.addEventListener('click', handler);
   }
 
-  /* ---- Despacho: lista de lo que pidió el cliente, con casilla para ir marcando lo entregado ---- */
+  /* ---- Despacho: lista de lo que pidió el cliente, con casilla para ir marcando lo entregado.
+     Desde aquí mismo se puede cambiar la cantidad, editar un producto, añadir otro al pedido o crear uno nuevo. ---- */
   async function openDispatch(oid) {
     const byId = S().catById;
     const groupName = (p) => { const sc = p.subcategoryId && byId.get(p.subcategoryId); const c = p.categoryId && byId.get(p.categoryId); return (sc && sc.name) || (c && c.name) || 'Sin categoría'; };
@@ -440,6 +441,17 @@
     };
     const first = build(); if (!first) return;
     const d = UI.dialog({ title: `Despachar pedido n.º ${first.o.num}${first.o.party ? ' — ' + first.o.party : ''}`, cls: 'sheet', html: '' });
+    const reload = async () => { await Settings.load(); await App.refresh(); };
+    /* Cambia el pedido (cantidades o productos) con la misma lógica de «Editar pedido»: ajusta lo apartado en el almacén. */
+    const changeOrder = async (mutate) => {
+      const o = heldOf(oid); if (!o) return false;
+      const items = Object.assign({}, o.items || {});
+      mutate(items);
+      try {
+        await Inventory.saveHeldOrder({ id: oid, party: o.party, note: o.note, items, prices: o.prices || {} });
+        await reload(); draw(); return true;
+      } catch (er) { UI.toast(DB.friendlyError(er), 'error'); return false; }
+    };
     const draw = () => {
       const b = build(); if (!b) { d.close(); return; }
       const { o, rows } = b;
@@ -449,16 +461,41 @@
       const body = rows.map((x) => {
         const g = groupName(x.p); const head = g !== last ? `<div class="dsp-group">${esc(g)}</div>` : ''; last = g;
         const on = !!dsp[x.p.id];
-        return `${head}<label class="dsp-row ${on ? 'on' : ''}"><input type="checkbox" data-dp="${x.p.id}" ${on ? 'checked' : ''} ${done ? 'disabled' : ''}><span class="dsp-name">${esc(nameOf(x.p))}</span><span class="dsp-qty">${esc(fmt(x.n))}<small>${esc(Inventory.unitText(x.p.unit, x.n))}</small></span></label>`;
+        return `${head}<div class="dsp-row ${on ? 'on' : ''}"><label class="dsp-chk"><input type="checkbox" data-dp="${x.p.id}" ${on ? 'checked' : ''} ${done ? 'disabled' : ''}><span class="dsp-name">${esc(nameOf(x.p))}</span></label>
+          <div class="dsp-ctl">${done ? '' : `<button type="button" class="dsp-b" data-dq="-" data-pid="${x.p.id}" aria-label="Quitar uno">−</button>`}<button type="button" class="dsp-qty" ${done ? 'disabled' : `data-dqe="${x.p.id}"`} aria-label="Cambiar cantidad">${esc(fmt(x.n))}<small>${esc(Inventory.unitText(x.p.unit, x.n))}</small></button>${done ? '' : `<button type="button" class="dsp-b" data-dq="+" data-pid="${x.p.id}" aria-label="Añadir uno">+</button>`}</div>
+          ${done ? '' : `<button type="button" class="dsp-ed" data-de="${x.p.id}" aria-label="Editar producto" title="Editar producto">✎</button>`}</div>`;
       }).join('');
       const nDone = rows.filter((x) => dsp[x.p.id]).length;
       const uDone = rows.filter((x) => dsp[x.p.id]).reduce((a, x) => a + x.n, 0);
       const uAll = rows.reduce((a, x) => a + x.n, 0);
-      d.body.innerHTML = `${done ? '<div class="notice info"><span><b>Despachado, sin facturar.</b> Cuando quieras, factúralo desde «Pedidos».</span></div>' : ''}${body}
+      d.body.innerHTML = `${done ? '<div class="notice info"><span><b>Despachado, sin facturar.</b> Cuando quieras, factúralo desde «Pedidos».</span></div>' : '<button type="button" class="btn secondary small" data-dv="add" style="margin-bottom:6px">＋ Añadir producto al pedido</button>'}${body}
         <div class="dsp-total"><b>Despachados: ${nDone} de ${rows.length} productos</b><br><span class="muted">Unidades: ${esc(fmt(uDone))} de ${esc(fmt(uAll))}${nDone < rows.length ? ` · faltan ${rows.length - nDone}` : ' · ¡todo listo!'}</span></div>`;
       d.setFoot(done
         ? '<button type="button" class="btn secondary" data-dv="undo">Quitar «despachado»</button><button type="button" class="btn" data-dv="close">Cerrar</button>'
         : '<button type="button" class="btn secondary" data-dv="close">Cerrar</button><button type="button" class="btn" data-dv="done">Despachar</button>');
+    };
+    /* Elegir un producto para añadirlo al pedido (o crear uno nuevo y añadirlo). */
+    const addProduct = () => {
+      const pk = UI.dialog({ title: 'Añadir al pedido', cls: 'full', html: `<div class="stack"><input type="search" id="dp-q" placeholder="Buscar producto" autocomplete="off" aria-label="Buscar producto"><button type="button" class="btn secondary small" data-pk="new">＋ Crear producto nuevo</button><div class="pick-list" id="dp-list"></div></div>` });
+      const q = pk.body.querySelector('#dp-q'); const listEl = pk.body.querySelector('#dp-list');
+      const paint = () => {
+        const t = Inventory.norm(q.value);
+        const ps = S().products.filter((p) => !p.archived && (!t || Inventory.norm(`${p.name} ${p.color || ''} ${p.brand || ''}`).includes(t))).sort((a, b) => Inventory.collator.compare(a.name, b.name)).slice(0, 60);
+        listEl.innerHTML = ps.map((p) => `<button type="button" class="pick-row" data-add="${p.id}" style="display:flex;justify-content:space-between;gap:8px;width:100%;text-align:left;padding:10px;border:1px solid var(--border,#e2e8f0);border-radius:10px;margin-bottom:6px;background:transparent;color:inherit"><b>${esc(nameOf(p))}</b><span class="muted">${typeof p.quantity === 'number' ? esc(fmt(p.quantity)) : '—'}</span></button>`).join('') || '<p class="muted">No hay productos con ese nombre.</p>';
+      };
+      paint(); q.addEventListener('input', paint);
+      pk.body.addEventListener('click', async (e) => {
+        const a = e.target.closest('[data-add]');
+        if (a) { const pid = a.dataset.add; pk.close(); await changeOrder((it) => { it[pid] = Inventory.round6((Number(it[pid]) || 0) + 1); }); return; }
+        if (e.target.closest('[data-pk=new]')) {
+          const before = new Set(S().products.map((p) => p.id));
+          pk.close();
+          App.openForm(null, async () => {
+            const np = S().products.find((p) => !before.has(p.id));
+            if (np) await changeOrder((it) => { it[np.id] = 1; });
+          });
+        }
+      });
     };
     draw();
     const onChange = async (e) => {
@@ -468,6 +505,35 @@
       if (cb.checked) dsp[cb.dataset.dp] = true; else delete dsp[cb.dataset.dp];
       try { await Inventory.setHeldDispatch(oid, { dispatched: dsp }); await Settings.load(); } catch (er) { UI.toast(DB.friendlyError(er), 'error'); }
       draw();
+    };
+    const onBodyClick = async (e) => {
+      const dq = e.target.closest('[data-dq]');
+      if (dq) {
+        const pid = dq.dataset.pid; const delta = dq.dataset.dq === '+' ? 1 : -1;
+        const cur = Number((heldOf(oid).items || {})[pid]) || 0;
+        if (delta < 0 && cur <= 1) {
+          const p = productOf(pid);
+          if (!(await UI.confirm({ title: 'Quitar del pedido', message: `¿Quitar «${p ? nameOf(p) : 'este producto'}» del pedido? Vuelve al almacén.`, okLabel: 'Quitar', danger: true }))) return;
+          await changeOrder((it) => { delete it[pid]; }); return;
+        }
+        await changeOrder((it) => { it[pid] = Inventory.round6(cur + delta); }); return;
+      }
+      const qe = e.target.closest('[data-dqe]');
+      if (qe) {
+        const pid = qe.dataset.dqe; const cur = Number((heldOf(oid).items || {})[pid]) || 0; const p = productOf(pid);
+        const v = await UI.prompt({ title: 'Cantidad pedida', label: p ? nameOf(p) : 'Cantidad', value: String(cur), okLabel: 'Guardar', maxlength: 12, inputmode: 'decimal',
+          submit: async (x) => {
+            const n = Inventory.parseDecimal(x);
+            if (n.empty || n.invalid || n.value <= 0) throw new Error('Escribe una cantidad mayor que 0.');
+            const o = heldOf(oid); const items = Object.assign({}, o.items); items[pid] = Inventory.round6(n.value);
+            await Inventory.saveHeldOrder({ id: oid, party: o.party, note: o.note, items, prices: o.prices || {} });
+          } });
+        if (v !== null) { await reload(); draw(); }
+        return;
+      }
+      const ed = e.target.closest('[data-de]');
+      if (ed) { const p = productOf(ed.dataset.de); if (p) App.openForm(p, async () => { await reload(); draw(); }); return; }
+      if (e.target.closest('[data-dv=add]')) addProduct();
     };
     const onClick = async (e) => {
       const b = e.target.closest('[data-dv]'); if (!b) return;
@@ -486,6 +552,7 @@
       } catch (er) { UI.toast(DB.friendlyError(er), 'error'); }
     };
     d.body.addEventListener('change', onChange);
+    d.body.addEventListener('click', onBodyClick);
     d.foot.addEventListener('click', onClick);
     await d.promise;
   }
@@ -689,7 +756,7 @@
   }
 
   /* Opciones del recibo (se recuerdan): compacto/completo, precios, totales por categoría y por subcategoría, total de unidades, fecha. */
-  const RDEF = { compact: false, prices: true, cats: true, subs: true, units: true, date: true, color: true };
+  const RDEF = { compact: false, prices: true, cats: true, subs: true, units: true, date: true, color: true, split: false };
   const rprefs = () => Object.assign({}, RDEF, S().settings.receiptPrefs && typeof S().settings.receiptPrefs === 'object' ? S().settings.receiptPrefs : {});
   const ropts = (r, o) => { const x = Object.assign({}, rprefs(), o && typeof o === 'object' ? o : (typeof o === 'boolean' ? { prices: o } : {})); x.prices = x.prices !== false && hasPrices(r); return x; };
   const itemName = (p, o) => (o.color ? nameOf(p) : p.name);
@@ -700,7 +767,8 @@
     const o = ropts(r, withPrices);
     const B = (s) => (bold ? `*${s}*` : s);
     const head = `${r.t === 'salida' ? 'PEDIDO' : 'ENTRADA'}${r.party ? ` — ${r.party}` : ''}`;
-    const lines = o.compact ? [B(o.date ? `${head} · ${dateText(r.at)}` : head)] : [B(head), ...(o.date ? [dateText(r.at)] : []), ''];
+    const BAR = '━━━━━━━━━━━━━━';
+    const lines = o.compact ? [B(o.date ? `${head} · ${dateText(r.at)}` : head), BAR] : [B(head), ...(o.date ? [bold ? `_${dateText(r.at)}_` : dateText(r.at)] : []), BAR, ''];
     r.snapshot.forEach((x, i) => {
       const lt = lineTotal(x);
       const un = Inventory.unitText(x.p.unit, x.n);
@@ -708,12 +776,13 @@
       if (o.compact) lines.push(o.prices && lt !== null ? `${fmt(x.n)} × ${B(itemName(x.p, o))} = ${fmt(lt)}${fi}` : `${fmt(x.n)} × ${B(itemName(x.p, o))}${o.prices ? ' (sin precio)' : ''}`);
       else {
         lines.push(B(itemName(x.p, o)));
-        lines.push(o.prices && lt !== null ? `   ${fmt(x.n)} × ${fmt(x.price)} = ${fmt(lt)} ${r.currency}${fi}` : `   ${fmt(x.n)} ${un}${o.prices ? ' — sin precio' : ''}`);
+        lines.push(o.prices && lt !== null ? `   ${fmt(x.n)} × ${fmt(x.price)} = ${fmt(lt)} ${r.currency}${fi}` : `   ${fmt(x.n)} ${un}${o.prices ? ' — sin precio' : ''}`, '');
       }
     });
     const tr = totalsRows(r, o);
+    lines.push(BAR);
     if (tr.rows.length) {
-      lines.push('', o.compact ? (o.cats ? 'Por categoría:' : 'Por subcategoría:') : tr.title);
+      lines.push(o.compact ? (o.cats ? 'Por categoría:' : 'Por subcategoría:') : B(tr.title));
       for (const g of tr.rows) lines.push(`${g.ind ? '   ' : ''}${g.name}: ${g.text}`);
     }
     if (o.units) lines.push(...(o.compact && !tr.rows.length ? [] : ['']), `Total: ${fmt(r.snapshot.reduce((a, x) => a + x.n, 0))} unidades`);
@@ -843,7 +912,8 @@
   async function receiptImages(r, withPrices) {
     const cv = receiptCanvas(r, withPrices);
     const H = cv.height; const marks = (cv._marks || []).filter((m) => m > 120 && m < H - 120);
-    const n = Math.ceil(H / RECEIPT_MAX_H);
+    const o0 = ropts(r, withPrices);
+    const n = Math.max(Math.ceil(H / RECEIPT_MAX_H), o0.split ? 2 : 1);
     if (n <= 1 || !marks.length) return [await toBlob(cv)];
     const cuts = [];
     for (let i = 1; i < n; i++) {
@@ -937,7 +1007,8 @@
         ${sw('dn-subs', 'Totales por subcategoría', pf.subs, 'Puedes elegir solo este: ejemplo «Stereo: 17 tubos», sin los totales de toda la categoría')}
         ${sw('dn-units', 'Total de unidades', pf.units)}
         ${sw('dn-date', 'Fecha', pf.date)}
-        ${sw('dn-color', 'Color junto al nombre del producto', pf.color)}</div></details>
+        ${sw('dn-color', 'Color junto al nombre del producto', pf.color)}
+        ${sw('dn-split', 'Dividir la foto en 2 partes', pf.split, 'Útil para que se vea más grande en WhatsApp. Si el recibo es muy largo, se divide solo aunque esto esté apagado.')}</div></details>
       ${wp ? `<details class="card"><summary><b>Fiado: productos que no paga ahora</b></summary><div class="stack" style="margin-top:8px"><p class="muted small-text">Marca lo que queda pendiente. El recibo mostrará «Pagado» y «Pendiente». Esto no se guarda en el historial: solo sirve para este recibo.</p>${r.snapshot.map((x, i) => lineTotal(x) === null ? '' : `<label class="switch"><span class="sw-text">${esc(nameOf(x.p))}<small>${fmt(x.n)} × ${fmt(x.price)} = ${fmt(lineTotal(x))}</small></span><input type="checkbox" class="dn-un" data-i="${i}"></label>`).join('')}</div></details>` : ''}
       <div style="text-align:center"><img id="dn-prev" alt="Vista previa del recibo" style="max-width:100%;max-height:220px;border:1px solid var(--border,#ddd);border-radius:8px"></div>
       <p id="dn-parts" class="muted small-text" style="text-align:center;margin:0"></p>
@@ -950,13 +1021,13 @@
       actions: [{ id: 'cancel', label: 'Cerrar', kind: 'ghost' }],
       onOpen(d) {
         const q = (s) => d.body.querySelector(s);
-        const cur = () => ({ compact: q('#dn-fmt [data-f=compact]').getAttribute('aria-pressed') === 'true', prices: q('#dn-prices') ? q('#dn-prices').checked : pf.prices, cats: q('#dn-cats').checked, subs: q('#dn-subs').checked, units: q('#dn-units').checked, date: q('#dn-date').checked, color: q('#dn-color').checked, unpaid: [...d.body.querySelectorAll('.dn-un:checked')].map((c) => Number(c.dataset.i)) });
+        const cur = () => ({ compact: q('#dn-fmt [data-f=compact]').getAttribute('aria-pressed') === 'true', prices: q('#dn-prices') ? q('#dn-prices').checked : pf.prices, cats: q('#dn-cats').checked, subs: q('#dn-subs').checked, units: q('#dn-units').checked, date: q('#dn-date').checked, color: q('#dn-color').checked, split: q('#dn-split').checked, unpaid: [...d.body.querySelectorAll('.dn-un:checked')].map((c) => Number(c.dataset.i)) });
         let url = null; let tk = 0;
         const preview = async () => {
           const my = ++tk;
           const o = cur();
           Settings.set('receiptPrefs', Object.assign({}, o, { unpaid: undefined })).catch(() => {});
-          try { const bls = await receiptImages(r, o); if (my !== tk) return; if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(bls[0]); q('#dn-prev').src = url; q('#dn-parts').textContent = bls.length > 1 ? `Es un recibo largo: se enviará en ${bls.length} fotos para que se vean bien.` : ''; } catch (_) { /* sin vista previa */ }
+          try { const bls = await receiptImages(r, o); if (my !== tk) return; if (url) URL.revokeObjectURL(url); url = URL.createObjectURL(bls[0]); q('#dn-prev').src = url; q('#dn-parts').textContent = bls.length > 1 ? `Se enviará en ${bls.length} fotos para que se vean bien.` : ''; } catch (_) { /* sin vista previa */ }
         };
         preview();
         d.body.addEventListener('change', (e) => { if (e.target.matches('input[type=checkbox]')) preview(); });
@@ -1004,5 +1075,5 @@
     renderBar();
   }
 
-  globalThis.Cart = { _test: { summaryText, receiptImage, receiptImages, showDone, groupTotals, totalsRows: (r, o) => totalsRows(r, o) }, openHeld, openInvoices, init, reload, addToCart(t, id, n) { setQty(t, id, n); }, textImage, shareBlob, controlsHtml, handleClick, handleChange, setMode, refreshUI, open, get mode() { return mode; }, qty, count, total };
+  globalThis.Cart = { _test: { openDispatch, summaryText, receiptImage, receiptImages, showDone, groupTotals, totalsRows: (r, o) => totalsRows(r, o) }, openHeld, openInvoices, init, reload, addToCart(t, id, n) { setQty(t, id, n); }, textImage, shareBlob, controlsHtml, handleClick, handleChange, setMode, refreshUI, open, get mode() { return mode; }, qty, count, total };
 })();
